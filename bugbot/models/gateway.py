@@ -24,11 +24,48 @@ class ModelProvider(Protocol):
 class ModelGateway:
     def __init__(self, provider: ModelProvider):
         self._provider = provider
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+        self.total_tokens = 0
+        self.requests = 0
+        self.usage_incomplete = False
+
+    def reset_usage(self):
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+        self.total_tokens = 0
+        self.requests = 0
+        self.usage_incomplete = False
 
     def complete(self, prompt: str) -> ModelResponse:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt must be a non-empty string.")
-        return self._provider.complete(prompt)
+
+        response = self._provider.complete(prompt)
+        self.requests += 1
+
+        if (
+            response.prompt_tokens is None
+            or response.completion_tokens is None
+        ):
+            self.usage_incomplete = True
+        else:
+            self.prompt_tokens += response.prompt_tokens
+            self.completion_tokens += response.completion_tokens
+
+        if response.total_tokens is not None:
+            self.total_tokens += response.total_tokens
+        elif (
+            response.prompt_tokens is not None
+            and response.completion_tokens is not None
+        ):
+            self.total_tokens += (
+                response.prompt_tokens + response.completion_tokens
+            )
+        else:
+            self.usage_incomplete = True
+
+        return response
 
 
 def create_gateway(settings: Settings) -> ModelGateway:

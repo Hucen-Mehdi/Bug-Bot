@@ -88,5 +88,53 @@ class GatewayTests(unittest.TestCase):
             NvidiaProvider(settings()).complete("Test")
 
 
+    def test_gateway_tracks_token_usage(self):
+        provider = Mock()
+        provider.complete.return_value = ModelResponse(
+            "Hello", "test-model", 10, 5, 15, "stop"
+        )
+        gateway = ModelGateway(provider)
+
+        gateway.complete("First")
+        gateway.complete("Second")
+
+        self.assertEqual(gateway.requests, 2)
+        self.assertEqual(gateway.prompt_tokens, 20)
+        self.assertEqual(gateway.completion_tokens, 10)
+        self.assertEqual(gateway.total_tokens, 30)
+
+    def test_gateway_resets_usage(self):
+        provider = Mock()
+        provider.complete.return_value = ModelResponse(
+            "Hello", "test-model", 10, 5, 15, "stop"
+        )
+        gateway = ModelGateway(provider)
+        gateway.complete("Test")
+        gateway.reset_usage()
+
+        self.assertEqual(gateway.requests, 0)
+        self.assertEqual(gateway.prompt_tokens, 0)
+        self.assertEqual(gateway.completion_tokens, 0)
+        self.assertEqual(gateway.total_tokens, 0)
+        self.assertFalse(gateway.usage_incomplete)
+
+    @patch("bugbot.models.providers.nvidia.requests.Session.post")
+    def test_rejects_non_object_json(self, post):
+        post.return_value = Mock(json=lambda: ["invalid"])
+        with self.assertRaises(ModelError):
+            NvidiaProvider(settings()).complete("Test")
+
+    @patch("bugbot.models.providers.nvidia.requests.Session.post")
+    def test_rejects_truncated_output(self, post):
+        post.return_value = Mock(json=lambda: {
+            "choices": [{
+                "message": {"content": "partial output"},
+                "finish_reason": "length",
+            }]
+        })
+        with self.assertRaises(ModelError):
+            NvidiaProvider(settings()).complete("Test")
+
+
 if __name__ == "__main__":
     unittest.main()

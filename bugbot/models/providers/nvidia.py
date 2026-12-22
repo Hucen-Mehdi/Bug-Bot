@@ -43,9 +43,19 @@ class NvidiaProvider:
         except ValueError as exc:
             raise ModelError("Model provider returned invalid JSON.") from exc
 
+        if not isinstance(data, dict):
+            raise ModelError("Model provider response must be a JSON object.")
+
         try:
-            choice = data["choices"][0]
+            choices = data["choices"]
+            if not isinstance(choices, list) or not choices:
+                raise TypeError("choices must be a non-empty list")
+            choice = choices[0]
+            if not isinstance(choice, dict):
+                raise TypeError("choice must be an object")
             message = choice["message"]
+            if not isinstance(message, dict):
+                raise TypeError("message must be an object")
             content = message["content"]
         except (KeyError, IndexError, TypeError) as exc:
             raise ModelError("Model provider response has an invalid structure.") from exc
@@ -53,19 +63,27 @@ class NvidiaProvider:
         if not isinstance(content, str) or not content.strip():
             raise ModelError("Model provider returned empty content.")
 
+        finish_reason = choice.get("finish_reason")
+        if finish_reason == "length":
+            raise ModelError("Model output was truncated by the token limit.")
+
         usage = data.get("usage") or {}
         if not isinstance(usage, dict):
             usage = {}
 
         def token_count(key):
             value = usage.get(key)
-            return value if isinstance(value, int) and value >= 0 else None
+            return (
+                value
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+                else None
+            )
 
         return ModelResponse(
             content=content,
-            model=data.get("model", self._model),
+            model=data.get("model") if isinstance(data.get("model"), str) else self._model,
             prompt_tokens=token_count("prompt_tokens"),
             completion_tokens=token_count("completion_tokens"),
             total_tokens=token_count("total_tokens"),
-            finish_reason=choice.get("finish_reason"),
+            finish_reason=finish_reason,
         )

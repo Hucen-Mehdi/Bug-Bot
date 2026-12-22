@@ -1,6 +1,7 @@
 """Main autonomous bug-fixing workflow."""
 
 import json
+from uuid import uuid4
 
 from bugbot.core.errors import BugBotError
 from bugbot.core.state import RunLifecycle, RunState
@@ -22,13 +23,24 @@ class Orchestrator:
         self.gateway = create_gateway(settings)
         self.store = RunStore(settings.workspace_root / "history")
 
-    def run(self, repo_url, description, test_command, image):
+    def run(self, repo_url, description, test_command, image, expected_failure=None):
+        self.gateway.reset_usage()
         lifecycle = RunLifecycle()
         record = {"repository": repo_url, "description": description}
         applied_patch = None
         repository = None
 
+        def usage_snapshot():
+            return {
+                "requests": self.gateway.requests,
+                "prompt_tokens": self.gateway.prompt_tokens,
+                "completion_tokens": self.gateway.completion_tokens,
+                "total_tokens": self.gateway.total_tokens,
+                "usage_incomplete": self.gateway.usage_incomplete,
+            }
+
         def fail(error):
+            record["model_usage"] = usage_snapshot()
             if lifecycle.state not in {RunState.FAILED, RunState.COMPLETED}:
                 lifecycle.transition(RunState.FAILED)
             record.update({
@@ -41,7 +53,10 @@ class Orchestrator:
 
         try:
             lifecycle.transition(RunState.CLONING)
-            repository = clone_repository(repo_url, self.settings.workspace_root)
+            run_workspace = self.settings.workspace_root / "runs" / uuid4().hex
+            run_workspace.mkdir(parents=True, exist_ok=False)
+            repository = clone_repository(repo_url, run_workspace)
+            record["workspace"] = str(repository)
 
             lifecycle.transition(RunState.REPRODUCING)
             baseline = run_in_sandbox(image, test_command, repository)
@@ -50,6 +65,19 @@ class Orchestrator:
                 raise BugBotError(
                     "Bug reproduction inconclusive: baseline must fail without timing out."
                 )
+
+            if not isinstance(expected_failure, str) or not expected_failure.strip():
+                raise BugBotError(
+                    "An expected_failure marker is required to verify reproduction."
+                )
+
+            baseline_output = (baseline.stdout or "") + (baseline.stderr or "")
+            if expected_failure not in baseline_output:
+                raise BugBotError(
+                    "Baseline failed, but the expected bug signature was not found."
+                )
+
+            record["expected_failure"] = expected_failure
 
             files = inspect_repository(repository)
             evidence = {}
@@ -103,6 +131,7 @@ class Orchestrator:
                         "verification": verification.reason,
                         "state_history": [s.value for s in lifecycle.history],
                     })
+                    record["model_usage"] = usage_snapshot()
                     run_id = self.store.save(record)
                     return {"run_id": run_id, **record}
 
