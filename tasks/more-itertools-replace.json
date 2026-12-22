@@ -1,0 +1,10 @@
+{
+  "id": "more-itertools-replace",
+  "repo": "https://github.com/more-itertools/more-itertools",
+  "fix_commit": "af341af7fd98bd77246930eed7260ee64f83201e",
+  "test_files": ["tests/test_more.py"],
+  "image": "python:3.13-slim",
+  "setup": "true",
+  "test": "python -m unittest tests.test_more.ReplaceTests",
+  "expect_in_failure": "AssertionError"
+}
