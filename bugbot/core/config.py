@@ -1,8 +1,14 @@
 """Centralized, validated Bug-Bot configuration."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+except ImportError:  # python-dotenv is a declared dependency; degrade gracefully
+    def load_dotenv(*args, **kwargs):
+        return False
 
 from bugbot.core.errors import ConfigurationError
 
@@ -11,7 +17,7 @@ from bugbot.core.errors import ConfigurationError
 class Settings:
     provider: str
     model: str
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str
     max_attempts: int
     max_cost_usd: float
@@ -20,7 +26,11 @@ class Settings:
     log_level: str
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls, env_file=None) -> "Settings":
+        # Load .env if present (like agent.py); real environment variables
+        # take precedence because load_dotenv does not override by default,
+        # and a missing .env file is not an error.
+        load_dotenv(env_file)
         try:
             settings = cls(
                 provider=os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower(),

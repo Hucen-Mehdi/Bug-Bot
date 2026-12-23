@@ -9,6 +9,7 @@ from bugbot.core.errors import SandboxError
 
 @dataclass(frozen=True, slots=True)
 class TestResult:
+    __test__ = False  # not a pytest test class
     command: tuple[str, ...]
     return_code: int
     stdout: str

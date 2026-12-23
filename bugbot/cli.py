@@ -1,0 +1,92 @@
+"""Command-line interface for the modular Bug-Bot package.
+
+Examples:
+    python -m bugbot --help
+    python -m bugbot inspect .
+    python -m bugbot languages .
+    python -m bugbot run https://github.com/owner/repo "fix the bug" \
+        --test-command "python -m pytest -q" --expected-failure "AssertionError"
+    python -m bugbot run <repo> "<issue>" --test-command "..." \
+        --expected-failure "..." --publish-pr
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from bugbot import __version__
+from bugbot.core.config import Settings
+from bugbot.core.errors import BugBotError
+from bugbot.core.orchestrator import Orchestrator
+from bugbot.repository.inspector import inspect_repository
+from bugbot.repository.language import detect_languages
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="bugbot", description="Bug-Bot: reproduce a bug, generate a verified patch, and optionally open a pull request.")
+    parser.add_argument("--version", action="version", version=f"bugbot {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    run = sub.add_parser("run", help="clone a repository, reproduce the bug and generate a verified fix")
+    run.add_argument("repo_url", help="Git repository URL (or local path) to clone")
+    run.add_argument("description", help="description of the bug to fix")
+    run.add_argument("--test-command", required=True, help="command that reproduces the bug, run inside the sandbox")
+    run.add_argument("--expected-failure", required=True, help="text that must appear in the failing test output before the fix")
+    run.add_argument("--image", default="python:3.12-slim", help="Docker image for the sandbox (default: python:3.12-slim)")
+    run.add_argument("--publish-pr", action="store_true", help="after a verified fix, commit it to a new branch and open a pull request (requires the gh CLI)")
+    run.add_argument("--pr-base", default="main", help="base branch for the pull request (default: main)")
+
+    inspect_cmd = sub.add_parser("inspect", help="list the source files Bug-Bot would consider in a local checkout")
+    inspect_cmd.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
+
+    lang = sub.add_parser("languages", help="detect programming languages in a local checkout")
+    lang.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
+    return parser
+
+
+def _require_directory(path: str) -> Path:
+    root = Path(path)
+    if not root.is_dir():
+        raise BugBotError(f"not a directory: {path}")
+    return root
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.print_help()
+        return 2
+    try:
+        if args.command == "inspect":
+            root = _require_directory(args.path)
+            files = inspect_repository(root)
+            for name in files:
+                print(getattr(name, "path", name))
+            print(f"{len(files)} file(s)", file=sys.stderr)
+            return 0
+        if args.command == "languages":
+            root = _require_directory(args.path)
+            languages = detect_languages(root)
+            print(", ".join(languages) if languages else "no known languages detected")
+            return 0
+        if args.command == "run":
+            settings = Settings.from_env()
+            record = Orchestrator(settings).run(args.repo_url, args.description, args.test_command, args.image, expected_failure=args.expected_failure, publish_pr=args.publish_pr, pr_base=args.pr_base)
+            print(json.dumps(record, indent=2, default=str))
+            if record.get("pull_request_error"):
+                print(f"error: fix verified but pull request failed: {record['pull_request_error']}", file=sys.stderr)
+                return 1
+            return 0 if record.get("status") == "completed" else 1
+    except BugBotError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

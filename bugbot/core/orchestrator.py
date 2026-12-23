@@ -1,6 +1,7 @@
 """Main autonomous bug-fixing workflow."""
 
 import json
+import subprocess
 from uuid import uuid4
 
 from bugbot.core.errors import BugBotError
@@ -12,6 +13,8 @@ from bugbot.patches.apply import apply_patch
 from bugbot.patches.generator import generate_patch
 from bugbot.patches.rollback import rollback_patch
 from bugbot.repository.inspector import inspect_repository
+from bugbot.github.pull_requests import publish_pull_request
+from bugbot.repository.language import detect_languages
 from bugbot.repository.manager import clone_repository
 from bugbot.storage.run_store import RunStore
 from bugbot.validation.verifier import verify_fix
@@ -23,7 +26,7 @@ class Orchestrator:
         self.gateway = create_gateway(settings)
         self.store = RunStore(settings.workspace_root / "history")
 
-    def run(self, repo_url, description, test_command, image, expected_failure=None):
+    def run(self, repo_url, description, test_command, image, expected_failure=None, publish_pr=False, pr_base="main"):
         self.gateway.reset_usage()
         lifecycle = RunLifecycle()
         record = {"repository": repo_url, "description": description}
@@ -55,7 +58,10 @@ class Orchestrator:
             lifecycle.transition(RunState.CLONING)
             run_workspace = self.settings.workspace_root / "runs" / uuid4().hex
             run_workspace.mkdir(parents=True, exist_ok=False)
+            if not isinstance(expected_failure, str) or not expected_failure.strip():
+                raise BugBotError("An expected_failure marker is required to verify reproduction.")
             repository = clone_repository(repo_url, run_workspace)
+            record["languages"] = detect_languages(repository)
             record["workspace"] = str(repository)
 
             lifecycle.transition(RunState.REPRODUCING)
@@ -66,10 +72,6 @@ class Orchestrator:
                     "Bug reproduction inconclusive: baseline must fail without timing out."
                 )
 
-            if not isinstance(expected_failure, str) or not expected_failure.strip():
-                raise BugBotError(
-                    "An expected_failure marker is required to verify reproduction."
-                )
 
             baseline_output = (baseline.stdout or "") + (baseline.stderr or "")
             if expected_failure not in baseline_output:
@@ -131,6 +133,16 @@ class Orchestrator:
                         "verification": verification.reason,
                         "state_history": [s.value for s in lifecycle.history],
                     })
+                    if publish_pr:
+                        try:
+                            branch = "bugbot/" + uuid4().hex[:12]
+                            title = "Fix: " + " ".join(description.split())[:100]
+                            body = "Automated fix by Bug-Bot.\n\n" + description + "\n\nLanguages: " + (", ".join(record.get("languages", [])) or "unknown") + "\nTests: " + test_command + "\n"
+                            for cmd in (["git", "checkout", "-b", branch], ["git", "add", "--", *diagnosis.affected_files], ["git", "-c", "user.name=Bug-Bot", "-c", "user.email=bugbot@localhost", "commit", "-m", title]):
+                                subprocess.run(cmd, cwd=repository, check=True, capture_output=True, text=True, timeout=120)
+                            record["pull_request_url"] = publish_pull_request(repository, repo_url, branch, title, body, base=pr_base)
+                        except Exception as exc:
+                            record["pull_request_error"] = f"{type(exc).__name__}: {exc}"
                     record["model_usage"] = usage_snapshot()
                     run_id = self.store.save(record)
                     return {"run_id": run_id, **record}

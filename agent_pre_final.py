@@ -1,3 +1,12 @@
+"""DEPRECATED DRAFT - kept for reference only.
+
+This is a superseded pre-final version of agent.py. It is not maintained,
+is not covered by the test suite, and must not be used for real runs.
+Use agent.py or the modular package instead:  python -m bugbot --help
+
+Running this file requires the explicit flag --i-know-this-is-a-draft.
+"""
+
 import argparse
 import os
 import requests
@@ -342,4 +351,9 @@ def main():
 
 
 if __name__ == "__main__":
+    import sys as _sys
+    if "--i-know-this-is-a-draft" not in _sys.argv:
+        print("agent_pre_final.py is a deprecated draft; use agent.py or python -m bugbot. Pass --i-know-this-is-a-draft to run it anyway.", file=_sys.stderr)
+        raise SystemExit(2)
+    _sys.argv.remove("--i-know-this-is-a-draft")
     main()
