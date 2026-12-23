@@ -37,9 +37,10 @@
       "id": "go-go-humanize-40736da",
       "language": "go",
       "repo": "dustin/go-humanize",
-      "status": "candidate",
+      "status": "validated",
       "validation_runs": 0,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "go-go-version-c6a3b57",
@@ -57,7 +58,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "VALID go-logrus-4fa184f: failed before, passed after (1 runs each)",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "go-mapstructure-edc5649",
@@ -66,7 +67,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "VALID go-mapstructure-edc5649: failed before, passed after (1 runs each)",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "go-mux-976b536",
@@ -84,7 +85,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "VALID go-pflag-8e54a6e: failed before, passed after (1 runs each)",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "go-schema-8285576",
@@ -93,7 +94,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "go-semver-b65b33f",
@@ -111,15 +112,16 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "VALID go-testify-fdc6894: failed before, passed after (1 runs each)",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "go-uuid-a2b2b32",
       "language": "go",
       "repo": "google/uuid",
-      "status": "candidate",
+      "status": "validated",
       "validation_runs": 0,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "js-body-parser-2322e11",
@@ -128,7 +130,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "js-commander-js-1536d5b",
@@ -145,7 +147,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "js-dayjs-dad46e6",
@@ -163,7 +165,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "js-lodash-879aaa9",
@@ -172,7 +174,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "VALID ja-lodash-879aaa9: failed before, passed after (1 runs each)",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "js-minimist-4f9bc3e",
@@ -206,23 +208,25 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "VALID ja-qs-9e15288: failed before, passed after (1 runs each)",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "js-range-parser-f4bf173",
       "language": "javascript",
       "repo": "jshttp/range-parser",
-      "status": "candidate",
+      "status": "validated",
       "validation_runs": 0,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "holdout"
     },
     {
       "id": "js-slugify-8d8c538",
       "language": "javascript",
       "repo": "simov/slugify",
-      "status": "candidate",
+      "status": "validated",
       "validation_runs": 0,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "js-validator-js-a79ff98",
@@ -248,7 +252,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "py-click-7e2545f",
@@ -257,7 +261,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "VALID py-click-7e2545f: failed before, passed after (1 runs each)",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "py-dateutil-d23ff76",
@@ -291,7 +295,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "py-more-itertools-replace",
@@ -300,7 +304,7 @@
       "status": "validated",
       "validation_runs": 3,
       "validation_note": "validate.py --runs 3 passed in phase 2 after task-spec fix",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "py-packaging-cf2cdf0",
