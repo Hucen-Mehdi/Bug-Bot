@@ -1,5 +1,6 @@
 """Docker-based isolation for untrusted repository tests."""
 
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -32,6 +33,7 @@ def run_in_sandbox(
         "--cpus", "2",
         "--pids-limit", "256",
         "--cap-drop", "ALL",
+        "--user", f"{os.getuid()}:{os.getgid()}",
         "--security-opt", "no-new-privileges",
         "--read-only",
         "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",

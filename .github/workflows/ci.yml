@@ -10,3 +10,4 @@ jobs:
           python-version: "3.12"
       - run: pip install -e . pytest
       - run: python -m pytest tests/unit -q
+      - run: python -m pytest tests/integration/test_e2e_fake.py -q

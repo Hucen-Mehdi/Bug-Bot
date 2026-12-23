@@ -52,6 +52,6 @@ Requirements:
     try:
         validate_patch(patch)
     except PatchError as exc:
-        raise ModelError("Model returned an invalid patch.") from exc
+        raise ModelError(f"Model returned an invalid patch: {exc}") from exc
 
-    return patch
+    return patch + "\n"

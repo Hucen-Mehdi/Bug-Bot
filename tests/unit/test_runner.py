@@ -1,3 +1,4 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,7 +14,7 @@ class TestRunnerTests(unittest.TestCase):
     def test_success(self):
         with tempfile.TemporaryDirectory() as temp:
             result = run_test(
-                ["python", "-c", "print('PASS')"], Path(temp)
+                [sys.executable, "-c", "print('PASS')"], Path(temp)
             )
             self.assertTrue(result.passed)
             self.assertIn("PASS", result.stdout)
@@ -21,7 +22,7 @@ class TestRunnerTests(unittest.TestCase):
     def test_failure(self):
         with tempfile.TemporaryDirectory() as temp:
             result = run_test(
-                ["python", "-c", "raise SystemExit(1)"], Path(temp)
+                [sys.executable, "-c", "raise SystemExit(1)"], Path(temp)
             )
             self.assertFalse(result.passed)
             self.assertEqual(result.return_code, 1)
@@ -41,7 +42,7 @@ class TestRunnerTests(unittest.TestCase):
 
     def test_rejects_missing_directory(self):
         with self.assertRaises(SandboxError):
-            run_test(["python", "-V"], Path("/missing/bugbot-dir"))
+            run_test([sys.executable, "-V"], Path("/missing/bugbot-dir"))
 
 
 if __name__ == "__main__":

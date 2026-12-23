@@ -72,7 +72,7 @@ class Settings:
             raise ConfigurationError(
                 f"Unsupported model provider: {self.provider}"
             )
-        if not self.model:
+        if self.provider == "nvidia" and not self.model:
             raise ConfigurationError("NVIDIA_MODEL is missing.")
         if self.provider == "nvidia" and not self.api_key:
             raise ConfigurationError("NVIDIA_API_KEY is missing.")

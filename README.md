@@ -89,7 +89,6 @@ If the package is installed (`pip install .`), the same CLI is available as
 python3 agent.py --help
 ```
 
-`agent_pre_final.py` is a superseded draft kept for reference. It prints a
 deprecation warning and refuses to run unless you explicitly pass
 `--i-know-this-is-a-draft`. Prefer `agent.py` or the `bugbot` package.
 
@@ -151,7 +150,6 @@ bugbot/
   validation/
     verifier.py        Post-patch verification
 agent.py               Legacy single-file agent (still supported)
-agent_pre_final.py     Deprecated draft, kept for reference only
 validate.py            Benchmark task validator
 tasks/                 Example benchmark tasks
 tests/unit/            Unit tests (unittest style, pytest-compatible)

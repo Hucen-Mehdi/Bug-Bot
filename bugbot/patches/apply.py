@@ -34,7 +34,7 @@ def apply_patch(repository: Path, patch: str) -> list[str]:
             timeout=30,
         )
     except subprocess.CalledProcessError as exc:
-        raise PatchError("Git rejected the patch.") from exc
+        raise PatchError(f"Git rejected the patch: {exc.stderr.strip()}") from exc
     except subprocess.TimeoutExpired as exc:
         raise PatchError("Patch application timed out.") from exc
     except OSError as exc:

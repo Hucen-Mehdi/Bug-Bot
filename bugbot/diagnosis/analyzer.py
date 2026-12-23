@@ -84,4 +84,4 @@ Do not invent files, functions, or evidence.
             proposed_fix=proposed_fix,
         )
     except (ValueError, KeyError, TypeError) as exc:
-        raise ModelError("Model returned an invalid diagnosis.") from exc
+        raise ModelError(f"Model returned an invalid diagnosis: {exc}") from exc
