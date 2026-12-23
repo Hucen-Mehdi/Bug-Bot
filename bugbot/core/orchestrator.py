@@ -6,12 +6,11 @@ from uuid import uuid4
 
 from bugbot.core.errors import BugBotError
 from bugbot.core.state import RunLifecycle, RunState
-from bugbot.diagnosis.analyzer import analyze_bug
+from bugbot.agents.agents import Fixer, Planner, Reproducer, Reviewer
 from bugbot.execution.sandbox import run_in_sandbox
 from bugbot.models.gateway import create_gateway
 from bugbot.patches.edit import apply_edits
 from bugbot.core.errors import PatchError
-from bugbot.patches.generator import generate_edits
 from bugbot.repository.inspector import inspect_repository
 from bugbot.repository.context import select_evidence
 from bugbot.github.pull_requests import publish_pull_request
@@ -86,18 +85,12 @@ class Orchestrator:
             record["workspace"] = str(repository)
 
             lifecycle.transition(RunState.REPRODUCING)
-            baseline = run_in_sandbox(image, test_command, repository)
-
-            if baseline.timed_out or baseline.passed:
+            baseline, reproduced = Reproducer().reproduce(
+                image, test_command, repository, expected_failure)
+            if not reproduced:
                 raise BugBotError(
-                    "Bug reproduction inconclusive: baseline must fail without timing out."
-                )
-
-
-            baseline_output = (baseline.stdout or "") + (baseline.stderr or "")
-            if expected_failure not in baseline_output:
-                raise BugBotError(
-                    "Baseline failed, but the expected bug signature was not found."
+                    "Bug reproduction inconclusive: baseline must fail "
+                    "with the expected signature, without timing out."
                 )
 
             record["expected_failure"] = expected_failure
@@ -119,7 +112,7 @@ class Orchestrator:
 
             evidence = select_evidence(evidence, description, self.settings.prompt_budget_chars)
             lifecycle.transition(RunState.ANALYZING)
-            diagnosis = analyze_bug(self.gateway, description, evidence)
+            diagnosis = Planner().plan(self.gateway, description, evidence)
 
             last_error = "All patch attempts failed."
 
@@ -128,16 +121,11 @@ class Orchestrator:
 
                 feedback = "" if attempt == 1 else last_error
                 try:
-                    edits = generate_edits(
-                        self.gateway, description,
-                        json.dumps({
-                            "root_cause": diagnosis.root_cause,
-                            "affected_files": diagnosis.affected_files,
-                            "explanation": diagnosis.explanation,
-                            "proposed_fix": diagnosis.proposed_fix,
-                        }),
-                        evidence, feedback=feedback,
-                    )
+                    edits = Fixer().fix(self.gateway, description, diagnosis,
+                                        evidence, feedback=feedback)
+                    review = Reviewer().review(edits, diagnosis)
+                    if not review.accepted:
+                        raise PatchError(f"Reviewer rejected edits: {review.reason}")
                     changed = apply_edits(repository, edits)
                 except (PatchError, BugBotError) as exc:
                     last_error = str(exc)
