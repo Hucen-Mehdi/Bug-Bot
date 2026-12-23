@@ -47,6 +47,8 @@ class Orchestrator:
                 "completion_tokens": self.gateway.completion_tokens,
                 "total_tokens": self.gateway.total_tokens,
                 "usage_incomplete": self.gateway.usage_incomplete,
+                "cost_usd": round(self.gateway.budget.spent_usd, 6) if self.gateway.budget else None,
+                "call_log": self.gateway.call_log,
             }
 
         def fail(error):
