@@ -11,5 +11,5 @@
   "expect_in_failure": "AssertionError",
   "language": "python",
   "title": "more-itertools replace() bug (pre-existing task)",
-  "status": "candidate"
+  "status": "validated"
 }

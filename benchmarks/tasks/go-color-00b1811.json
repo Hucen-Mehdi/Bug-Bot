@@ -1,0 +1,17 @@
+{
+  "id": "go-color-00b1811",
+  "language": "go",
+  "repo": "https://github.com/fatih/color.git",
+  "title": "Fix multi-parameter println spacing",
+  "issue_url": "https://github.com/fatih/color/commit/00b1811a3d97bdd8f097cc128ab91600400e4c81",
+  "fix_commit": "00b1811a3d97bdd8f097cc128ab91600400e4c81",
+  "parent_commit": "04994a819d7d5aa7183dc53be4cfe79fe8b4394c",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test .",
+  "test_files": [
+    "color_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}

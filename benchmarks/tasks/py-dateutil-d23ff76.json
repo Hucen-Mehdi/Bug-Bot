@@ -1,0 +1,17 @@
+{
+  "id": "py-dateutil-d23ff76",
+  "language": "python",
+  "repo": "https://github.com/dateutil/dateutil.git",
+  "title": "Fix yearday=366 resolving to Dec 30 in leap years",
+  "issue_url": "https://github.com/dateutil/dateutil/commit/d23ff760f8448b51579016d96f39590018445724",
+  "fix_commit": "d23ff760f8448b51579016d96f39590018445724",
+  "parent_commit": "5391455e7c7839e300b63649041806fb5219432e",
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider tests/test_relativedelta.py -q",
+  "test_files": [
+    "tests/test_relativedelta.py"
+  ],
+  "expect_in_failure": "FAILED",
+  "status": "candidate"
+}

@@ -1,0 +1,17 @@
+{
+  "id": "py-prettytable-bb5107c",
+  "language": "python",
+  "repo": "https://github.com/jazzband/prettytable.git",
+  "title": "Fix `copy()` failing when a format option is set (#549)",
+  "issue_url": "https://github.com/jazzband/prettytable/commit/bb5107c66e7dd535ea8f0de2180df2d7dd453435",
+  "fix_commit": "bb5107c66e7dd535ea8f0de2180df2d7dd453435",
+  "parent_commit": "d473aac8746befb61166f1c6b2a7a784c30d066a",
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider tests/test_prettytable.py -q",
+  "test_files": [
+    "tests/test_prettytable.py"
+  ],
+  "expect_in_failure": "FAILED",
+  "status": "candidate"
+}

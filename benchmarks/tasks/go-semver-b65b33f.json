@@ -1,0 +1,17 @@
+{
+  "id": "go-semver-b65b33f",
+  "language": "go",
+  "repo": "https://github.com/Masterminds/semver.git",
+  "title": "Fix edge cases",
+  "issue_url": "https://github.com/Masterminds/semver/commit/b65b33f02f13ee4bf96b5d18ad16cab9515f72ea",
+  "fix_commit": "b65b33f02f13ee4bf96b5d18ad16cab9515f72ea",
+  "parent_commit": "c4a2d7ede3baf3b34b0e36d02f55c0eae91686f2",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test .",
+  "test_files": [
+    "version_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}

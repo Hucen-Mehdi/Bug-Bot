@@ -1,0 +1,17 @@
+{
+  "id": "go-schema-8285576",
+  "language": "go",
+  "repo": "https://github.com/gorilla/schema.git",
+  "title": "[bug] Registered encoder doesn't work for struct pointer types (#174)",
+  "issue_url": "https://github.com/gorilla/schema/commit/8285576f31afd6804df356a38883f4fa05014373",
+  "fix_commit": "8285576f31afd6804df356a38883f4fa05014373",
+  "parent_commit": "c1a93f601268c10220a683cd59d08e2fcc55ad3e",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test .",
+  "test_files": [
+    "encoder_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}

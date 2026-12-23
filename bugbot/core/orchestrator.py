@@ -20,6 +20,12 @@ from bugbot.storage.run_store import RunStore
 from bugbot.validation.verifier import verify_fix
 
 
+def normalize_test_command(test_command):
+    if isinstance(test_command, str):
+        return ["sh", "-c", test_command]
+    return test_command
+
+
 class Orchestrator:
     def __init__(self, settings):
         self.settings = settings
@@ -27,6 +33,7 @@ class Orchestrator:
         self.store = RunStore(settings.workspace_root / "history")
 
     def run(self, repo_url, description, test_command, image, expected_failure=None, publish_pr=False, pr_base="main"):
+        test_command = normalize_test_command(test_command)
         self.gateway.reset_usage()
         lifecycle = RunLifecycle()
         record = {"repository": repo_url, "description": description}

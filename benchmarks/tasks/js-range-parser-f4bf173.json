@@ -1,0 +1,17 @@
+{
+  "id": "js-range-parser-f4bf173",
+  "language": "javascript",
+  "repo": "https://github.com/jshttp/range-parser.git",
+  "title": "Clamp a suffix whose length exceeds the representation (#66)",
+  "issue_url": "https://github.com/jshttp/range-parser/commit/f4bf1736f28a3e574430408c18779cf7fbaf3770",
+  "fix_commit": "f4bf1736f28a3e574430408c18779cf7fbaf3770",
+  "parent_commit": "b49e00f6d3c51f3a417fe8da5ed63c0af7621450",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "npx mocha test/range-parser.js",
+  "test_files": [
+    "test/range-parser.js"
+  ],
+  "expect_in_failure": "failing",
+  "status": "candidate"
+}

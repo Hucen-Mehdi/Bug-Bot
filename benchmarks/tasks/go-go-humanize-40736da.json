@@ -1,0 +1,17 @@
+{
+  "id": "go-go-humanize-40736da",
+  "language": "go",
+  "repo": "https://github.com/dustin/go-humanize.git",
+  "title": "Fix #105",
+  "issue_url": "https://github.com/dustin/go-humanize/commit/40736da3e8ed16369b5e6f109548f243d43a7e34",
+  "fix_commit": "40736da3e8ed16369b5e6f109548f243d43a7e34",
+  "parent_commit": "528b6f774c2b2dee6e5b25ab302774b530ae6bd0",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test .",
+  "test_files": [
+    "comma_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}

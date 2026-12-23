@@ -1,0 +1,18 @@
+{
+  "id": "go-cast-fa4ea64",
+  "language": "go",
+  "repo": "https://github.com/spf13/cast.git",
+  "title": "fix: float string to number parsing",
+  "issue_url": "https://github.com/spf13/cast/commit/fa4ea64dd5187a42d6bf419b06bd4f7349ed4027",
+  "fix_commit": "fa4ea64dd5187a42d6bf419b06bd4f7349ed4027",
+  "parent_commit": "cb5df5f7f3cc70c3686e95064f90af9ca137ae93",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test .",
+  "test_files": [
+    "number_internal_test.go",
+    "number_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}

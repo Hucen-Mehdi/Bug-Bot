@@ -1,0 +1,17 @@
+{
+  "id": "go-mux-976b536",
+  "language": "go",
+  "repo": "https://github.com/gorilla/mux.git",
+  "title": "Fixed processing of multiple queries for the same path",
+  "issue_url": "https://github.com/gorilla/mux/commit/976b536446a77de8de2d5559c78f612970fb5e37",
+  "fix_commit": "976b536446a77de8de2d5559c78f612970fb5e37",
+  "parent_commit": "2b030fc311d07b8c5950807800b03b2d32a7142c",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test .",
+  "test_files": [
+    "mux_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}

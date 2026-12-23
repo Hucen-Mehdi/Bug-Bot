@@ -1,0 +1,17 @@
+{
+  "id": "py-python-dotenv-f215c02",
+  "language": "python",
+  "repo": "https://github.com/theskumar/python-dotenv.git",
+  "title": "fix: dotenv get exits 0 for empty string values (#700)",
+  "issue_url": "https://github.com/theskumar/python-dotenv/commit/f215c0274dc4c310e5ca5feb4c6bddade25ece21",
+  "fix_commit": "f215c0274dc4c310e5ca5feb4c6bddade25ece21",
+  "parent_commit": "58f2d7c112235b347040bb5cb579d4ebc0a0ad91",
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider tests/test_cli.py -q",
+  "test_files": [
+    "tests/test_cli.py"
+  ],
+  "expect_in_failure": "FAILED",
+  "status": "candidate"
+}

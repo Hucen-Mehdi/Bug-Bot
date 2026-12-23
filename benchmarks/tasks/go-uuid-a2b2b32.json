@@ -1,0 +1,17 @@
+{
+  "id": "go-uuid-a2b2b32",
+  "language": "go",
+  "repo": "https://github.com/google/uuid.git",
+  "title": "fix: Monotonicity in UUIDv7 (#150)",
+  "issue_url": "https://github.com/google/uuid/commit/a2b2b32373ff0b1a312b7fdf6d38a977099698a6",
+  "fix_commit": "a2b2b32373ff0b1a312b7fdf6d38a977099698a6",
+  "parent_commit": "c58770eb495f55fe2ced6284f93c5158a62e53e3",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test .",
+  "test_files": [
+    "uuid_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}

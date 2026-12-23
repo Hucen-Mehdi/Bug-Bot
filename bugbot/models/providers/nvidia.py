@@ -27,7 +27,7 @@ class NvidiaProvider:
                     "model": self._model,
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0.2,
-                    "max_tokens": 3000,
+                    "max_tokens": 16000,
                 },
                 timeout=self._timeout,
             )

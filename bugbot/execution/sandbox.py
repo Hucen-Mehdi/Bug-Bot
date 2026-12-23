@@ -20,7 +20,7 @@ def run_in_sandbox(
         raise SandboxError("Repository directory does not exist.")
     if not image.strip():
         raise ValueError("Docker image is required.")
-    if not command or not all(isinstance(x, str) and x for x in command):
+    if isinstance(command, str) or not command or not all(isinstance(x, str) and x for x in command):
         raise ValueError("Command must contain non-empty strings.")
     if timeout <= 0:
         raise ValueError("Timeout must be positive.")
@@ -35,7 +35,7 @@ def run_in_sandbox(
         "--security-opt", "no-new-privileges",
         "--read-only",
         "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",
-        "--mount", f"type=bind,src={repository},dst=/workspace,rw",
+        "--mount", f"type=bind,src={repository},dst=/workspace",
         "--workdir", "/workspace",
         image,
         *command,

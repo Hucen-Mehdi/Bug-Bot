@@ -11,7 +11,7 @@
   ],
   "image": "node:20-slim",
   "setup": "npm install --ignore-scripts --no-audit --no-fund",
-  "test": "npx jest test/plugin/timezone.test.js",
+  "test": "npx jest test/plugin/timezone.test.js -t 'does not throw for invalid Day.js values'",
   "expect_in_failure": "FAIL",
-  "status": "candidate"
+  "status": "validated"
 }

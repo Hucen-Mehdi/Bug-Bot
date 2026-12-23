@@ -1,0 +1,17 @@
+{
+  "id": "js-slugify-8d8c538",
+  "language": "javascript",
+  "repo": "https://github.com/simov/slugify.git",
+  "title": "fix: map \u0118, \u012a, \u0136, \u016a to uppercase so case is preserved (#209)",
+  "issue_url": "https://github.com/simov/slugify/commit/8d8c538c53ddf5c1023c8b4769681bb53877746b",
+  "fix_commit": "8d8c538c53ddf5c1023c8b4769681bb53877746b",
+  "parent_commit": "29e903d2a0fb4460e2af375aadabcdd3b54777fc",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "npx mocha test/slugify.js",
+  "test_files": [
+    "test/slugify.js"
+  ],
+  "expect_in_failure": "failing",
+  "status": "candidate"
+}

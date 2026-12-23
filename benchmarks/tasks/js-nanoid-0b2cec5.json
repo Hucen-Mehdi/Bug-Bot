@@ -1,0 +1,17 @@
+{
+  "id": "js-nanoid-0b2cec5",
+  "language": "javascript",
+  "repo": "https://github.com/ai/nanoid.git",
+  "title": "Fix non-integer size in customRandom() (#616)",
+  "issue_url": "https://github.com/ai/nanoid/commit/0b2cec58ffd5ddc45978bf75a3bab46f53c76128",
+  "fix_commit": "0b2cec58ffd5ddc45978bf75a3bab46f53c76128",
+  "parent_commit": "ccb0e6ee5582eeb241ed3ea361eb98d5c5c7aea4",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "npx mocha test/index.test.js",
+  "test_files": [
+    "test/index.test.js"
+  ],
+  "expect_in_failure": "failing",
+  "status": "candidate"
+}

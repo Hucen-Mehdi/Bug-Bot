@@ -7,11 +7,12 @@
   "title": "fix: align caret includePrerelease lower bounds (#872)",
   "issue_url": "https://github.com/npm/node-semver/commit/046da7f527cc72a482b5dea8cb59392be65bf186",
   "test_files": [
-    "test/fixtures/range-exclude.js"
+    "test/fixtures/range-exclude.js",
+    "test/functions/satisfies.js"
   ],
   "image": "node:20-slim",
   "setup": "npm install --ignore-scripts --no-audit --no-fund",
-  "test": "node --test test/fixtures/range-exclude.js",
+  "test": "npx tap test/functions/satisfies.js --no-coverage",
   "expect_in_failure": "fail",
-  "status": "candidate"
+  "status": "validated"
 }

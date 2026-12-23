@@ -1,0 +1,17 @@
+{
+  "id": "py-mistune-b3aa5b9",
+  "language": "python",
+  "repo": "https://github.com/lepture/mistune.git",
+  "title": "Fix ReST hard breaks in tight list items",
+  "issue_url": "https://github.com/lepture/mistune/commit/b3aa5b95ca5fdee9b3d2f8f72a4c0d9b29f68af6",
+  "fix_commit": "b3aa5b95ca5fdee9b3d2f8f72a4c0d9b29f68af6",
+  "parent_commit": "d449488ce6baf5bcc386186cc01c40bf2afdc82c",
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider tests/test_renderers.py -q",
+  "test_files": [
+    "tests/test_renderers.py"
+  ],
+  "expect_in_failure": "FAILED",
+  "status": "candidate"
+}

@@ -1,0 +1,17 @@
+{
+  "id": "js-commander-js-1536d5b",
+  "language": "javascript",
+  "repo": "https://github.com/tj/commander.js.git",
+  "title": "Fix option source masking when source is unknown (aka undefined) (#2653)",
+  "issue_url": "https://github.com/tj/commander.js/commit/1536d5bb9da38d1d94926aedfa31c8ece1f7dce5",
+  "fix_commit": "1536d5bb9da38d1d94926aedfa31c8ece1f7dce5",
+  "parent_commit": "c807ce933836d0d99719bac82ee477f3d7eb4268",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "npx mocha tests/options.optsWithGlobals.test.js",
+  "test_files": [
+    "tests/options.optsWithGlobals.test.js"
+  ],
+  "expect_in_failure": "failing",
+  "status": "candidate"
+}

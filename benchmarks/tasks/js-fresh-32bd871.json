@@ -1,0 +1,17 @@
+{
+  "id": "js-fresh-32bd871",
+  "language": "javascript",
+  "repo": "https://github.com/jshttp/fresh.git",
+  "title": "fix: fix ISSUE 35",
+  "issue_url": "https://github.com/jshttp/fresh/commit/32bd8717f2ec8d0c81d3998ef8d91c0fe821bb34",
+  "fix_commit": "32bd8717f2ec8d0c81d3998ef8d91c0fe821bb34",
+  "parent_commit": "86b4548a8263b8479b45a265322ab5b715ff3f90",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "npx mocha test/fresh.js",
+  "test_files": [
+    "test/fresh.js"
+  ],
+  "expect_in_failure": "failing",
+  "status": "candidate"
+}

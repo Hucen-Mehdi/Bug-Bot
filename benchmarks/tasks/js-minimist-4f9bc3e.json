@@ -1,0 +1,17 @@
+{
+  "id": "js-minimist-4f9bc3e",
+  "language": "javascript",
+  "repo": "https://github.com/minimistjs/minimist.git",
+  "title": "[Fix] opt.string works with multiple aliases (#10)",
+  "issue_url": "https://github.com/minimistjs/minimist/commit/4f9bc3e1dcca33a3e5bc39e390e48dc82566fe10",
+  "fix_commit": "4f9bc3e1dcca33a3e5bc39e390e48dc82566fe10",
+  "parent_commit": "ef9153fc52b6cea0744b2239921c5dcae4697f11",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "npx mocha test/parse.js",
+  "test_files": [
+    "test/parse.js"
+  ],
+  "expect_in_failure": "failing",
+  "status": "candidate"
+}

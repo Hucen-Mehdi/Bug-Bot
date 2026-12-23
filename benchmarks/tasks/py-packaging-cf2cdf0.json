@@ -1,0 +1,17 @@
+{
+  "id": "py-packaging-cf2cdf0",
+  "language": "python",
+  "repo": "https://github.com/pypa/packaging.git",
+  "title": "fix: free-threaded wheel tags when a generic ABI comes first (#1555)",
+  "issue_url": "https://github.com/pypa/packaging/commit/cf2cdf099375f7e208168cd2d8880699aeef0583",
+  "fix_commit": "cf2cdf099375f7e208168cd2d8880699aeef0583",
+  "parent_commit": "f91ea7931fa551eb498ca2cdf5644dbbf20bcbc6",
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider tests/test_tags.py -q",
+  "test_files": [
+    "tests/test_tags.py"
+  ],
+  "expect_in_failure": "FAILED",
+  "status": "candidate"
+}

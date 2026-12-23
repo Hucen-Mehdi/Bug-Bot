@@ -1,0 +1,17 @@
+{
+  "id": "js-body-parser-2322e11",
+  "language": "javascript",
+  "repo": "https://github.com/expressjs/body-parser.git",
+  "title": "fix: improve limit option validation (#698)",
+  "issue_url": "https://github.com/expressjs/body-parser/commit/2322e111cc321413ec2b7b76d01be533d3de9d7d",
+  "fix_commit": "2322e111cc321413ec2b7b76d01be533d3de9d7d",
+  "parent_commit": "f644408dd10e2a0d9c137480076346981cb0a46f",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "npx mocha test/utils.js",
+  "test_files": [
+    "test/utils.js"
+  ],
+  "expect_in_failure": "failing",
+  "status": "candidate"
+}

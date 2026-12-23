@@ -1,0 +1,17 @@
+{
+  "id": "js-cookie-e100428",
+  "language": "javascript",
+  "repo": "https://github.com/jshttp/cookie.git",
+  "title": "fix: narrow the validation of cookies to match RFC6265 (#167)",
+  "issue_url": "https://github.com/jshttp/cookie/commit/e10042845354fea83bd8f34af72475eed1dadf5c",
+  "fix_commit": "e10042845354fea83bd8f34af72475eed1dadf5c",
+  "parent_commit": "26031e362d8473112b24a76c7c03b45ef7576d61",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "npx mocha test/serialize.js",
+  "test_files": [
+    "test/serialize.js"
+  ],
+  "expect_in_failure": "failing",
+  "status": "candidate"
+}

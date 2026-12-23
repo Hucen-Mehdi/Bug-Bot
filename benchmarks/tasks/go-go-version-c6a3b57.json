@@ -1,0 +1,17 @@
+{
+  "id": "go-go-version-c6a3b57",
+  "language": "go",
+  "repo": "https://github.com/hashicorp/go-version.git",
+  "title": "Fix Core panicking on a zero-value Version (#227)",
+  "issue_url": "https://github.com/hashicorp/go-version/commit/c6a3b5735e33d3e07a9cfbc8343e84b69d471b80",
+  "fix_commit": "c6a3b5735e33d3e07a9cfbc8343e84b69d471b80",
+  "parent_commit": "318361657309df8faf8ae89d9d8674e5f47e985c",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test .",
+  "test_files": [
+    "version_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}
