@@ -10,16 +10,16 @@
       "id": "go-cast-fa4ea64",
       "language": "go",
       "repo": "spf13/cast",
-      "status": "candidate",
-      "validation_runs": 0,
+      "status": "validated",
+      "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
     {
       "id": "go-color-00b1811",
       "language": "go",
       "repo": "fatih/color",
-      "status": "candidate",
-      "validation_runs": 0,
+      "status": "validated",
+      "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
     {
@@ -42,8 +42,8 @@
       "id": "go-go-version-c6a3b57",
       "language": "go",
       "repo": "hashicorp/go-version",
-      "status": "candidate",
-      "validation_runs": 0,
+      "status": "validated",
+      "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
     {
@@ -66,8 +66,8 @@
       "id": "go-mux-976b536",
       "language": "go",
       "repo": "gorilla/mux",
-      "status": "candidate",
-      "validation_runs": 0,
+      "status": "validated",
+      "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
     {
@@ -82,16 +82,16 @@
       "id": "go-schema-8285576",
       "language": "go",
       "repo": "gorilla/schema",
-      "status": "candidate",
-      "validation_runs": 0,
+      "status": "validated",
+      "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
     {
       "id": "go-semver-b65b33f",
       "language": "go",
       "repo": "Masterminds/semver",
-      "status": "candidate",
-      "validation_runs": 0,
+      "status": "validated",
+      "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
     {
@@ -114,8 +114,8 @@
       "id": "js-body-parser-2322e11",
       "language": "javascript",
       "repo": "expressjs/body-parser",
-      "status": "candidate",
-      "validation_runs": 0,
+      "status": "validated",
+      "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
     {
@@ -130,8 +130,8 @@
       "id": "js-cookie-e100428",
       "language": "javascript",
       "repo": "jshttp/cookie",
-      "status": "candidate",
-      "validation_runs": 0,
+      "status": "validated",
+      "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
     {
@@ -146,8 +146,8 @@
       "id": "js-fresh-32bd871",
       "language": "javascript",
       "repo": "jshttp/fresh",
-      "status": "candidate",
-      "validation_runs": 0,
+      "status": "validated",
+      "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
     {
@@ -250,8 +250,8 @@
       "id": "py-humanize-ca892b3",
       "language": "python",
       "repo": "python-humanize/humanize",
-      "status": "candidate",
-      "validation_runs": 0,
+      "status": "validated",
+      "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
     {
@@ -266,8 +266,8 @@
       "id": "py-mistune-b3aa5b9",
       "language": "python",
       "repo": "lepture/mistune",
-      "status": "candidate",
-      "validation_runs": 0,
+      "status": "validated",
+      "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
     {
