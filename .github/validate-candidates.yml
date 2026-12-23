@@ -1,0 +1,15 @@
+name: Validate benchmark candidates
+on: [workflow_dispatch, push]
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [go-go-humanize-40736da, go-uuid-a2b2b32, js-commander-js-1536d5b, js-minimist-4f9bc3e, js-nanoid-0b2cec5, js-range-parser-f4bf173, js-slugify-8d8c538, js-validator-js-a79ff98, py-dateutil-d23ff76, py-marshmallow-5761bea, py-packaging-cf2cdf0, py-prettytable-bb5107c, py-python-dotenv-f215c02, py-soupsieve-854afe1]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 validate.py benchmarks/tasks/${{ matrix.task }}.json --runs 3
