@@ -183,3 +183,26 @@ class RetryAndLogTests(unittest.TestCase):
         self.assertEqual(result.content, "Hello")
         self.assertEqual(result.total_tokens, 5)
         self.assertEqual(result.finish_reason, "stop")
+
+
+class BudgetTests(unittest.TestCase):
+    def test_tiny_budget_stops_before_call(self):
+        from bugbot.models.budget import Budget
+        provider = Mock()
+        g = ModelGateway(provider, budget=Budget(0.000001, "moonshotai/kimi-k3.1-pro", 16000))
+        with self.assertRaises(ModelError):
+            g.complete("x" * 4000)
+        provider.complete.assert_not_called()
+
+    def test_missing_usage_charges_reserve_not_zero(self):
+        from bugbot.models.budget import Budget
+        b = Budget(2.0, "moonshotai/kimi-k3.1-pro", 16000)
+        reserved = b.reserve(4000)
+        charged = b.charge(reserved, None, None)
+        self.assertEqual(charged, reserved)
+        self.assertGreater(b.spent_usd, 0)
+
+    def test_actual_usage_charged(self):
+        from bugbot.models.budget import Budget
+        b = Budget(2.0, "fake", 16000)
+        self.assertEqual(b.charge(1.0, 100, 100), 0.0)
