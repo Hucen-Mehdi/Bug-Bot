@@ -3,7 +3,10 @@
 from dataclasses import dataclass
 from typing import Protocol
 
+import time
+
 from bugbot.core.config import Settings
+from bugbot.core.errors import ModelError
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,9 +24,15 @@ class ModelProvider(Protocol):
         """Generate a response from a prompt."""
 
 
+RETRYABLE = ("timed out", "empty content", "truncated", "request failed", "HTTP 429", "HTTP 5")
+
+
 class ModelGateway:
-    def __init__(self, provider: ModelProvider):
+    def __init__(self, provider: ModelProvider, retries: int = 2, backoff_s: float = 1.0):
         self._provider = provider
+        self.retries = retries
+        self.backoff_s = backoff_s
+        self.call_log = []
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.total_tokens = 0
@@ -36,13 +45,36 @@ class ModelGateway:
         self.total_tokens = 0
         self.requests = 0
         self.usage_incomplete = False
+        self.call_log = []
 
     def complete(self, prompt: str) -> ModelResponse:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt must be a non-empty string.")
 
-        response = self._provider.complete(prompt)
+        attempt = 0
+        while True:
+            attempt += 1
+            started = time.monotonic()
+            try:
+                response = self._provider.complete(prompt)
+            except ModelError as exc:
+                self.requests += 1
+                self.usage_incomplete = True
+                self.call_log.append({"attempt": attempt, "ok": False,
+                    "error": str(exc), "duration_s": round(time.monotonic() - started, 3),
+                    "prompt_chars": len(prompt), "content": None,
+                    "finish_reason": None, "total_tokens": None})
+                if attempt > self.retries or not any(k in str(exc) for k in RETRYABLE):
+                    raise
+                time.sleep(self.backoff_s * (2 ** (attempt - 1)))
+                continue
+            break
         self.requests += 1
+        self.call_log.append({"attempt": attempt, "ok": True, "error": None,
+            "duration_s": round(time.monotonic() - started, 3),
+            "prompt_chars": len(prompt), "content": response.content,
+            "finish_reason": response.finish_reason,
+            "total_tokens": response.total_tokens})
 
         if (
             response.prompt_tokens is None
@@ -71,9 +103,9 @@ class ModelGateway:
 def create_gateway(settings: Settings) -> ModelGateway:
     if settings.provider == "fake":
         from bugbot.models.providers.fake import FakeProvider
-        return ModelGateway(FakeProvider(settings))
+        return ModelGateway(FakeProvider(settings), retries=settings.model_retries)
     if settings.provider == "nvidia":
         from bugbot.models.providers.nvidia import NvidiaProvider
-        return ModelGateway(NvidiaProvider(settings))
+        return ModelGateway(NvidiaProvider(settings), retries=settings.model_retries)
 
     raise ValueError(f"Unsupported provider: {settings.provider}")
