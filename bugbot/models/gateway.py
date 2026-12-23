@@ -7,6 +7,7 @@ import time
 
 from bugbot.core.config import Settings
 from bugbot.core.errors import ModelError
+from bugbot.models.budget import Budget
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,11 +29,12 @@ RETRYABLE = ("timed out", "empty content", "truncated", "request failed", "HTTP 
 
 
 class ModelGateway:
-    def __init__(self, provider: ModelProvider, retries: int = 2, backoff_s: float = 1.0):
+    def __init__(self, provider: ModelProvider, retries: int = 2, backoff_s: float = 1.0, budget: Budget | None = None):
         self._provider = provider
         self.retries = retries
         self.backoff_s = backoff_s
         self.call_log = []
+        self.budget = budget
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.total_tokens = 0
@@ -51,6 +53,7 @@ class ModelGateway:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt must be a non-empty string.")
 
+        reserved = self.budget.reserve(len(prompt)) if self.budget else 0.0
         attempt = 0
         while True:
             attempt += 1
@@ -64,12 +67,17 @@ class ModelGateway:
                     "error": str(exc), "duration_s": round(time.monotonic() - started, 3),
                     "prompt_chars": len(prompt), "content": None,
                     "finish_reason": None, "total_tokens": None})
+                if self.budget:
+                    self.budget.charge(reserved)
                 if attempt > self.retries or not any(k in str(exc) for k in RETRYABLE):
                     raise
+                reserved = self.budget.reserve(len(prompt)) if self.budget else 0.0
                 time.sleep(self.backoff_s * (2 ** (attempt - 1)))
                 continue
             break
         self.requests += 1
+        if self.budget:
+            self.budget.charge(reserved, response.prompt_tokens, response.completion_tokens)
         self.call_log.append({"attempt": attempt, "ok": True, "error": None,
             "duration_s": round(time.monotonic() - started, 3),
             "prompt_chars": len(prompt), "content": response.content,
@@ -103,9 +111,9 @@ class ModelGateway:
 def create_gateway(settings: Settings) -> ModelGateway:
     if settings.provider == "fake":
         from bugbot.models.providers.fake import FakeProvider
-        return ModelGateway(FakeProvider(settings), retries=settings.model_retries)
+        return ModelGateway(FakeProvider(settings), retries=settings.model_retries, budget=Budget(settings.max_cost_usd, "fake", settings.model_max_tokens))
     if settings.provider == "nvidia":
         from bugbot.models.providers.nvidia import NvidiaProvider
-        return ModelGateway(NvidiaProvider(settings), retries=settings.model_retries)
+        return ModelGateway(NvidiaProvider(settings), retries=settings.model_retries, budget=Budget(settings.max_cost_usd, settings.model, settings.model_max_tokens))
 
     raise ValueError(f"Unsupported provider: {settings.provider}")
