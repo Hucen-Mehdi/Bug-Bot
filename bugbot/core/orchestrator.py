@@ -18,6 +18,7 @@ from bugbot.github.pull_requests import publish_pull_request
 from bugbot.repository.language import detect_languages
 from bugbot.repository.manager import clone_repository
 from bugbot.storage.run_store import RunStore
+from bugbot.storage.state import RunStateStore
 from bugbot.validation.verifier import verify_fix
 
 
@@ -37,7 +38,14 @@ class Orchestrator:
         test_command = normalize_test_command(test_command)
         self.gateway.reset_usage()
         lifecycle = RunLifecycle()
-        record = {"repository": repo_url, "description": description}
+        run_id = uuid4().hex
+        state_store = RunStateStore(self.settings.workspace_root / "runs-state", run_id)
+        inputs = {"repository": repo_url, "description": description,
+                  "test_command": test_command, "image": image,
+                  "expected_failure": expected_failure}
+        state_store.event("started", inputs)
+        state_store.snapshot({"run_id": run_id, "status": "running", "inputs": inputs})
+        record = {"repository": repo_url, "description": description, "run_id": run_id}
         applied_patch = None
         repository = None
 
@@ -61,6 +69,9 @@ class Orchestrator:
                 "error": str(error),
                 "state_history": [s.value for s in lifecycle.history],
             })
+            state_store.event("failed", {"error": str(error)})
+            state_store.snapshot({"run_id": run_id, "status": "failed",
+                                  "inputs": inputs, "error": str(error)})
             self.store.save(record)
             raise error
 
@@ -160,7 +171,10 @@ class Orchestrator:
                         except Exception as exc:
                             record["pull_request_error"] = f"{type(exc).__name__}: {exc}"
                     record["model_usage"] = usage_snapshot()
-                    run_id = self.store.save(record)
+                    state_store.event("completed", {"attempts": attempt})
+                    state_store.snapshot({"run_id": run_id, "status": "completed",
+                                          "inputs": inputs, "record": record})
+                    self.store.save(record)
                     return {"run_id": run_id, **record}
 
                 last_error = verification.reason
