@@ -42,6 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_cmd = sub.add_parser("inspect", help="list the source files Bug-Bot would consider in a local checkout")
     inspect_cmd.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
 
+    bench = sub.add_parser("bench", help="run the benchmark and report solve rate/cost/time")
+    bench.add_argument("--split", default="dev", choices=["dev", "holdout", "all"])
+    bench.add_argument("--results", default="benchmarks/results.jsonl")
     resume = sub.add_parser("resume", help="show or continue a saved run")
     resume.add_argument("run_id")
     lang = sub.add_parser("languages", help="detect programming languages in a local checkout")
@@ -74,6 +77,13 @@ def main(argv=None) -> int:
             root = _require_directory(args.path)
             languages = detect_languages(root)
             print(", ".join(languages) if languages else "no known languages detected")
+            return 0
+        if args.command == "bench":
+            from bugbot.bench import load_tasks, run_bench
+            settings = Settings.from_env()
+            tasks = load_tasks(Path("benchmarks/manifest.json"), args.split)
+            summary = run_bench(lambda: Orchestrator(settings), tasks, Path(args.results))
+            print(json.dumps(summary, indent=2))
             return 0
         if args.command == "resume":
             from bugbot.storage.state import RunStateStore
