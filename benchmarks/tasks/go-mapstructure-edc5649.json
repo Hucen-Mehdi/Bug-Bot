@@ -1,0 +1,17 @@
+{
+  "id": "go-mapstructure-edc5649",
+  "language": "go",
+  "repo": "https://github.com/mitchellh/mapstructure.git",
+  "fix_commit": "edc56495e150df241791bf5db02b83f66000686a",
+  "parent_commit": "4664f9ee512b4dfa71b501c4960d469c205b2cf1",
+  "title": "Fix possible panic when using ComposeDecodeHookFunc() with no funcs",
+  "issue_url": "https://github.com/mitchellh/mapstructure/commit/edc56495e150df241791bf5db02b83f66000686a",
+  "test_files": [
+    "decode_hooks_test.go"
+  ],
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test ./...",
+  "expect_in_failure": "FAIL",
+  "status": "validated"
+}

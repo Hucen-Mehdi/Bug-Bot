@@ -1,0 +1,17 @@
+{
+  "id": "py-boltons-1e6c795",
+  "language": "python",
+  "repo": "https://github.com/mahmoud/boltons.git",
+  "fix_commit": "1e6c79503e0926a64618b840d009aab58e176abb",
+  "parent_commit": "59bd0fbc60352f5fe1ca96b758f363fb67729a66",
+  "title": "timeutils: parse isoparse timezone suffixes, fix naive tzinfo, garbage timedeltas, month-e",
+  "issue_url": "https://github.com/mahmoud/boltons/commit/1e6c79503e0926a64618b840d009aab58e176abb",
+  "test_files": [
+    "tests/test_timeutils.py"
+  ],
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider tests/test_timeutils.py -q",
+  "expect_in_failure": "FAILED",
+  "status": "validated"
+}

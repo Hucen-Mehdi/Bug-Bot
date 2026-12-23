@@ -1,0 +1,17 @@
+{
+  "id": "go-testify-fdc6894",
+  "language": "go",
+  "repo": "https://github.com/stretchr/testify.git",
+  "fix_commit": "fdc68949798a447974dabd56ab074c58825c6dd6",
+  "parent_commit": "246de4504b1b5990508c5ab6b34fbcbd16614095",
+  "title": "suite: fix panic when SetupTest skips with HandleStats",
+  "issue_url": "https://github.com/stretchr/testify/commit/fdc68949798a447974dabd56ab074c58825c6dd6",
+  "test_files": [
+    "suite/suite_test.go"
+  ],
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test ./...",
+  "expect_in_failure": "FAIL",
+  "status": "validated"
+}

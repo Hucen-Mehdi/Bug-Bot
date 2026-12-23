@@ -1,0 +1,17 @@
+{
+  "id": "js-node-semver-046da7f",
+  "language": "javascript",
+  "repo": "https://github.com/npm/node-semver.git",
+  "fix_commit": "046da7f527cc72a482b5dea8cb59392be65bf186",
+  "parent_commit": "efafcf8d029faa3d1ab74b5ec98d620112af859d",
+  "title": "fix: align caret includePrerelease lower bounds (#872)",
+  "issue_url": "https://github.com/npm/node-semver/commit/046da7f527cc72a482b5dea8cb59392be65bf186",
+  "test_files": [
+    "test/fixtures/range-exclude.js"
+  ],
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund",
+  "test": "node --test test/fixtures/range-exclude.js",
+  "expect_in_failure": "fail",
+  "status": "candidate"
+}

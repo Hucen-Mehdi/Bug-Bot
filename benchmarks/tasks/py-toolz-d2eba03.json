@@ -1,0 +1,17 @@
+{
+  "id": "py-toolz-d2eba03",
+  "language": "python",
+  "repo": "https://github.com/pytoolz/toolz.git",
+  "fix_commit": "d2eba0374a452c2b18fe188b04527e22bda3548c",
+  "parent_commit": "55ce42dc3b6f786ed9d4e38633cc5cfe3622a526",
+  "title": "Fix interpose([]) raising StopIteration (#635)",
+  "issue_url": "https://github.com/pytoolz/toolz/commit/d2eba0374a452c2b18fe188b04527e22bda3548c",
+  "test_files": [
+    "toolz/tests/test_itertoolz.py"
+  ],
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider toolz/tests/test_itertoolz.py -q",
+  "expect_in_failure": "FAILED",
+  "status": "validated"
+}

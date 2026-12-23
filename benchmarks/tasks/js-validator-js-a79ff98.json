@@ -1,0 +1,17 @@
+{
+  "id": "js-validator-js-a79ff98",
+  "language": "javascript",
+  "repo": "https://github.com/validatorjs/validator.js.git",
+  "fix_commit": "a79ff980ab14257e795332989e497bdff3218e87",
+  "parent_commit": "cdb7dafc281d14125b924969bf3ee5bc482ec169",
+  "title": "fix(isVAT): accept Spanish digit controls (#2849)",
+  "issue_url": "https://github.com/validatorjs/validator.js/commit/a79ff980ab14257e795332989e497bdff3218e87",
+  "test_files": [
+    "test/validators.test.js"
+  ],
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund",
+  "test": "npx mocha test/validators.test.js",
+  "expect_in_failure": "failing",
+  "status": "candidate"
+}

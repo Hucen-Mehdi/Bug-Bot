@@ -1,0 +1,18 @@
+{
+  "id": "go-go-cmp-4664e24",
+  "language": "go",
+  "repo": "https://github.com/google/go-cmp.git",
+  "fix_commit": "4664e24d52beca933d6f5378d36e1d405099115d",
+  "parent_commit": "79433ace284e1270988886ec120ec5aa3d1d1776",
+  "title": "Fix printing of types in reporter output (#293)",
+  "issue_url": "https://github.com/google/go-cmp/commit/4664e24d52beca933d6f5378d36e1d405099115d",
+  "test_files": [
+    "cmp/compare_test.go",
+    "cmp/testdata/diffs"
+  ],
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test ./...",
+  "expect_in_failure": "FAIL",
+  "status": "validated"
+}

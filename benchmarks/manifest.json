@@ -1,0 +1,189 @@
+{
+  "target_total": 50,
+  "target_mix": {
+    "python": 20,
+    "javascript": 15,
+    "go": 15
+  },
+  "tasks": [
+    {
+      "id": "py-boltons-1e6c795",
+      "language": "python",
+      "repo": "mahmoud/boltons",
+      "fix_commit": "1e6c79503e0926a64618b840d009aab58e176abb",
+      "parent_commit": "59bd0fbc60352f5fe1ca96b758f363fb67729a66",
+      "title": "timeutils: parse isoparse timezone suffixes, fix naive tzinfo, garbage timedeltas, month-e",
+      "status": "validated",
+      "file": "tasks/py-boltons-1e6c795.json",
+      "validation_runs": 1,
+      "validation_note": "VALID py-boltons-1e6c795: failed before, passed after (1 runs each)"
+    },
+    {
+      "id": "py-toolz-d2eba03",
+      "language": "python",
+      "repo": "pytoolz/toolz",
+      "fix_commit": "d2eba0374a452c2b18fe188b04527e22bda3548c",
+      "parent_commit": "55ce42dc3b6f786ed9d4e38633cc5cfe3622a526",
+      "title": "Fix interpose([]) raising StopIteration (#635)",
+      "status": "validated",
+      "file": "tasks/py-toolz-d2eba03.json",
+      "validation_runs": 1,
+      "validation_note": "VALID py-toolz-d2eba03: failed before, passed after (1 runs each)"
+    },
+    {
+      "id": "py-cachetools-ec33a65",
+      "language": "python",
+      "repo": "tkem/cachetools",
+      "fix_commit": "ec33a65abac52f1e04a3946274b3ccbfcd819f0b",
+      "parent_commit": "f281fbf9b3d403586327ef559dba546b114bda2d",
+      "title": "Fix #489: Do not let TTLCache items expire before items set earlier.",
+      "status": "validated",
+      "file": "tasks/py-cachetools-ec33a65.json",
+      "validation_runs": 1
+    },
+    {
+      "id": "py-click-7e2545f",
+      "language": "python",
+      "repo": "pallets/click",
+      "fix_commit": "7e2545f4d99bf0233020e6e1c04d2f4e2f46b259",
+      "parent_commit": "6ca1f700e9d8c79517b04f6b004d92f6271c9183",
+      "title": "Fix name clash after normalization such that name becomes unreachable",
+      "status": "validated",
+      "file": "tasks/py-click-7e2545f.json",
+      "validation_runs": 1,
+      "validation_note": "VALID py-click-7e2545f: failed before, passed after (1 runs each)"
+    },
+    {
+      "id": "js-dayjs-dad46e6",
+      "language": "javascript",
+      "repo": "iamkun/dayjs",
+      "fix_commit": "dad46e6fe5198d77d87ed3b121937f77adaee0a6",
+      "parent_commit": "ae3a55025cdf0f06c8705b5e8b61cd4edb33697a",
+      "title": "fix(plugin): timezone plugin prevent RangeError for invalid Day.js values (#3180)",
+      "status": "candidate",
+      "file": "tasks/js-dayjs-dad46e6.json",
+      "validation_runs": 0,
+      "validation_note": " - after run 1: tests still fail (exit 1)"
+    },
+    {
+      "id": "js-validator-js-a79ff98",
+      "language": "javascript",
+      "repo": "validatorjs/validator.js",
+      "fix_commit": "a79ff980ab14257e795332989e497bdff3218e87",
+      "parent_commit": "cdb7dafc281d14125b924969bf3ee5bc482ec169",
+      "title": "fix(isVAT): accept Spanish digit controls (#2849)",
+      "status": "candidate",
+      "file": "tasks/js-validator-js-a79ff98.json",
+      "validation_runs": 0,
+      "validation_note": "/npm/cli/releases/tag/v12.2.3\nnpm notice To update run: npm install -g npm@12.2.3\nnpm notice\nnpm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-23T17_05_57_888Z-debug-0.log"
+    },
+    {
+      "id": "js-qs-9e15288",
+      "language": "javascript",
+      "repo": "ljharb/qs",
+      "fix_commit": "9e1528857e84d63521d47533f41e10c07d2668ba",
+      "parent_commit": "8bbb8aa7824d6feac723863dc13d9e9fe42dd05e",
+      "title": "[Fix] `utils`: `compact`: compact an array reached from more than one place everywhere it ",
+      "status": "validated",
+      "file": "tasks/js-qs-9e15288.json",
+      "validation_runs": 1,
+      "validation_note": "VALID ja-qs-9e15288: failed before, passed after (1 runs each)"
+    },
+    {
+      "id": "js-node-semver-046da7f",
+      "language": "javascript",
+      "repo": "npm/node-semver",
+      "fix_commit": "046da7f527cc72a482b5dea8cb59392be65bf186",
+      "parent_commit": "efafcf8d029faa3d1ab74b5ec98d620112af859d",
+      "title": "fix: align caret includePrerelease lower bounds (#872)",
+      "status": "candidate",
+      "file": "tasks/js-node-semver-046da7f.json",
+      "validation_runs": 0,
+      "validation_note": " - before run 1: tests passed, so they do not catch the bug"
+    },
+    {
+      "id": "js-lodash-879aaa9",
+      "language": "javascript",
+      "repo": "lodash/lodash",
+      "fix_commit": "879aaa93132d78c2f8d20c60279da9f8b21576d6",
+      "parent_commit": "fe8d32eda854377349a4f922ab7655c8e5df9a0b",
+      "title": "fix: validate imports keys in _.template",
+      "status": "validated",
+      "file": "tasks/js-lodash-879aaa9.json",
+      "validation_runs": 1,
+      "validation_note": "VALID ja-lodash-879aaa9: failed before, passed after (1 runs each)"
+    },
+    {
+      "id": "go-testify-fdc6894",
+      "language": "go",
+      "repo": "stretchr/testify",
+      "fix_commit": "fdc68949798a447974dabd56ab074c58825c6dd6",
+      "parent_commit": "246de4504b1b5990508c5ab6b34fbcbd16614095",
+      "title": "suite: fix panic when SetupTest skips with HandleStats",
+      "status": "validated",
+      "file": "tasks/go-testify-fdc6894.json",
+      "validation_runs": 1,
+      "validation_note": "VALID go-testify-fdc6894: failed before, passed after (1 runs each)"
+    },
+    {
+      "id": "go-pflag-8e54a6e",
+      "language": "go",
+      "repo": "spf13/pflag",
+      "fix_commit": "8e54a6e31fdd5be8ba3f8c7b981dc4f014eea5dc",
+      "parent_commit": "a75183c4bdebb166416098454b53f6abe504960a",
+      "title": "fix: omit empty defaults for all slice and map flags in usage",
+      "status": "validated",
+      "file": "tasks/go-pflag-8e54a6e.json",
+      "validation_runs": 1,
+      "validation_note": "VALID go-pflag-8e54a6e: failed before, passed after (1 runs each)"
+    },
+    {
+      "id": "go-go-cmp-4664e24",
+      "language": "go",
+      "repo": "google/go-cmp",
+      "fix_commit": "4664e24d52beca933d6f5378d36e1d405099115d",
+      "parent_commit": "79433ace284e1270988886ec120ec5aa3d1d1776",
+      "title": "Fix printing of types in reporter output (#293)",
+      "status": "validated",
+      "file": "tasks/go-go-cmp-4664e24.json",
+      "validation_runs": 1,
+      "validation_note": "VALID go-go-cmp-4664e24: failed before, passed after (1 runs each)"
+    },
+    {
+      "id": "go-logrus-4fa184f",
+      "language": "go",
+      "repo": "sirupsen/logrus",
+      "fix_commit": "4fa184fce8fc24330163c81c9d627c98f7874f43",
+      "parent_commit": "6d6a132bc03324d4ceb78e1b927f995d014cda20",
+      "title": "fix: delete reserved func/file keys when prefixing field clashes",
+      "status": "validated",
+      "file": "tasks/go-logrus-4fa184f.json",
+      "validation_runs": 1,
+      "validation_note": "VALID go-logrus-4fa184f: failed before, passed after (1 runs each)"
+    },
+    {
+      "id": "go-mapstructure-edc5649",
+      "language": "go",
+      "repo": "mitchellh/mapstructure",
+      "fix_commit": "edc56495e150df241791bf5db02b83f66000686a",
+      "parent_commit": "4664f9ee512b4dfa71b501c4960d469c205b2cf1",
+      "title": "Fix possible panic when using ComposeDecodeHookFunc() with no funcs",
+      "status": "validated",
+      "file": "tasks/go-mapstructure-edc5649.json",
+      "validation_runs": 1,
+      "validation_note": "VALID go-mapstructure-edc5649: failed before, passed after (1 runs each)"
+    },
+    {
+      "id": "py-more-itertools-replace",
+      "language": "python",
+      "repo": "more-itertools/more-itertools",
+      "fix_commit": "af341af7fd98bd77246930eed7260ee64f83201e",
+      "title": "more-itertools replace() bug (pre-existing task)",
+      "status": "candidate",
+      "file": "tasks/py-more-itertools-replace.json",
+      "validation_note": "pre-existing task; not yet soundness-checked in this phase"
+    }
+  ],
+  "phase": "phase-1 (2026-12-23)",
+  "validated_definition": "validate.py --runs 1 passed in phase 1; final acceptance requires --runs 3"
+}

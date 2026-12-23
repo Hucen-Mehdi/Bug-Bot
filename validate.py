@@ -42,7 +42,7 @@ def run_state(task, folder, runs=RUNS):
     name = "bugbot-" + uuid.uuid4().hex[:10]
     try:
         must(["docker", "create", "--name", name, "-w", "/work", task["image"],
-              "sh", "-c", task["setup"]])
+              "sh", "-c", "chmod -R a+rX /work 2>/dev/null || true; " + task["setup"]])
         must(["docker", "cp", f"{folder}/.", f"{name}:/work"])
         must(["docker", "start", "-a", name], timeout=SETUP_TIMEOUT)
         must(["docker", "commit", name, name])

@@ -1,0 +1,17 @@
+{
+  "id": "js-lodash-879aaa9",
+  "language": "javascript",
+  "repo": "https://github.com/lodash/lodash.git",
+  "fix_commit": "879aaa93132d78c2f8d20c60279da9f8b21576d6",
+  "parent_commit": "fe8d32eda854377349a4f922ab7655c8e5df9a0b",
+  "title": "fix: validate imports keys in _.template",
+  "issue_url": "https://github.com/lodash/lodash/commit/879aaa93132d78c2f8d20c60279da9f8b21576d6",
+  "test_files": [
+    "test/test.js"
+  ],
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund",
+  "test": "node test/test.js",
+  "expect_in_failure": "FAIL",
+  "status": "validated"
+}

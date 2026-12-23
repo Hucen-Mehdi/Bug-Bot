@@ -1,0 +1,17 @@
+{
+  "id": "js-dayjs-dad46e6",
+  "language": "javascript",
+  "repo": "https://github.com/iamkun/dayjs.git",
+  "fix_commit": "dad46e6fe5198d77d87ed3b121937f77adaee0a6",
+  "parent_commit": "ae3a55025cdf0f06c8705b5e8b61cd4edb33697a",
+  "title": "fix(plugin): timezone plugin prevent RangeError for invalid Day.js values (#3180)",
+  "issue_url": "https://github.com/iamkun/dayjs/commit/dad46e6fe5198d77d87ed3b121937f77adaee0a6",
+  "test_files": [
+    "test/plugin/timezone.test.js"
+  ],
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund",
+  "test": "npx jest test/plugin/timezone.test.js",
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}

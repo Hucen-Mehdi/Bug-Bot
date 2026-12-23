@@ -1,0 +1,17 @@
+{
+  "id": "go-pflag-8e54a6e",
+  "language": "go",
+  "repo": "https://github.com/spf13/pflag.git",
+  "fix_commit": "8e54a6e31fdd5be8ba3f8c7b981dc4f014eea5dc",
+  "parent_commit": "a75183c4bdebb166416098454b53f6abe504960a",
+  "title": "fix: omit empty defaults for all slice and map flags in usage",
+  "issue_url": "https://github.com/spf13/pflag/commit/8e54a6e31fdd5be8ba3f8c7b981dc4f014eea5dc",
+  "test_files": [
+    "flag_test.go"
+  ],
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test ./...",
+  "expect_in_failure": "FAIL",
+  "status": "validated"
+}
