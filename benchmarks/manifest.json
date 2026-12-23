@@ -12,7 +12,8 @@
       "repo": "spf13/cast",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "go-color-00b1811",
@@ -20,7 +21,8 @@
       "repo": "fatih/color",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "go-go-cmp-4664e24",
@@ -28,7 +30,8 @@
       "repo": "google/go-cmp",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "VALID go-go-cmp-4664e24: failed before, passed after (1 runs each)"
+      "validation_note": "VALID go-go-cmp-4664e24: failed before, passed after (1 runs each)",
+      "split": "holdout"
     },
     {
       "id": "go-go-humanize-40736da",
@@ -44,7 +47,8 @@
       "repo": "hashicorp/go-version",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "go-logrus-4fa184f",
@@ -52,7 +56,8 @@
       "repo": "sirupsen/logrus",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "VALID go-logrus-4fa184f: failed before, passed after (1 runs each)"
+      "validation_note": "VALID go-logrus-4fa184f: failed before, passed after (1 runs each)",
+      "split": "dev"
     },
     {
       "id": "go-mapstructure-edc5649",
@@ -60,7 +65,8 @@
       "repo": "mitchellh/mapstructure",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "VALID go-mapstructure-edc5649: failed before, passed after (1 runs each)"
+      "validation_note": "VALID go-mapstructure-edc5649: failed before, passed after (1 runs each)",
+      "split": "holdout"
     },
     {
       "id": "go-mux-976b536",
@@ -68,7 +74,8 @@
       "repo": "gorilla/mux",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "go-pflag-8e54a6e",
@@ -76,7 +83,8 @@
       "repo": "spf13/pflag",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "VALID go-pflag-8e54a6e: failed before, passed after (1 runs each)"
+      "validation_note": "VALID go-pflag-8e54a6e: failed before, passed after (1 runs each)",
+      "split": "dev"
     },
     {
       "id": "go-schema-8285576",
@@ -84,7 +92,8 @@
       "repo": "gorilla/schema",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "holdout"
     },
     {
       "id": "go-semver-b65b33f",
@@ -92,7 +101,8 @@
       "repo": "Masterminds/semver",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "go-testify-fdc6894",
@@ -100,7 +110,8 @@
       "repo": "stretchr/testify",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "VALID go-testify-fdc6894: failed before, passed after (1 runs each)"
+      "validation_note": "VALID go-testify-fdc6894: failed before, passed after (1 runs each)",
+      "split": "dev"
     },
     {
       "id": "go-uuid-a2b2b32",
@@ -116,7 +127,8 @@
       "repo": "expressjs/body-parser",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "holdout"
     },
     {
       "id": "js-commander-js-1536d5b",
@@ -132,7 +144,8 @@
       "repo": "jshttp/cookie",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "js-dayjs-dad46e6",
@@ -140,7 +153,8 @@
       "repo": "iamkun/dayjs",
       "status": "validated",
       "validation_runs": 3,
-      "validation_note": "validate.py --runs 3 passed in phase 2 after task-spec fix"
+      "validation_note": "validate.py --runs 3 passed in phase 2 after task-spec fix",
+      "split": "dev"
     },
     {
       "id": "js-fresh-32bd871",
@@ -148,7 +162,8 @@
       "repo": "jshttp/fresh",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "holdout"
     },
     {
       "id": "js-lodash-879aaa9",
@@ -156,7 +171,8 @@
       "repo": "lodash/lodash",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "VALID ja-lodash-879aaa9: failed before, passed after (1 runs each)"
+      "validation_note": "VALID ja-lodash-879aaa9: failed before, passed after (1 runs each)",
+      "split": "dev"
     },
     {
       "id": "js-minimist-4f9bc3e",
@@ -180,7 +196,8 @@
       "repo": "npm/node-semver",
       "status": "validated",
       "validation_runs": 3,
-      "validation_note": "validate.py --runs 3 passed in phase 2 after task-spec fix"
+      "validation_note": "validate.py --runs 3 passed in phase 2 after task-spec fix",
+      "split": "dev"
     },
     {
       "id": "js-qs-9e15288",
@@ -188,7 +205,8 @@
       "repo": "ljharb/qs",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "VALID ja-qs-9e15288: failed before, passed after (1 runs each)"
+      "validation_note": "VALID ja-qs-9e15288: failed before, passed after (1 runs each)",
+      "split": "holdout"
     },
     {
       "id": "js-range-parser-f4bf173",
@@ -220,7 +238,8 @@
       "repo": "mahmoud/boltons",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "VALID py-boltons-1e6c795: failed before, passed after (1 runs each)"
+      "validation_note": "VALID py-boltons-1e6c795: failed before, passed after (1 runs each)",
+      "split": "dev"
     },
     {
       "id": "py-cachetools-ec33a65",
@@ -228,7 +247,8 @@
       "repo": "tkem/cachetools",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": ""
+      "validation_note": "",
+      "split": "dev"
     },
     {
       "id": "py-click-7e2545f",
@@ -236,7 +256,8 @@
       "repo": "pallets/click",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "VALID py-click-7e2545f: failed before, passed after (1 runs each)"
+      "validation_note": "VALID py-click-7e2545f: failed before, passed after (1 runs each)",
+      "split": "holdout"
     },
     {
       "id": "py-dateutil-d23ff76",
@@ -252,7 +273,8 @@
       "repo": "python-humanize/humanize",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "py-marshmallow-5761bea",
@@ -268,7 +290,8 @@
       "repo": "lepture/mistune",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "py-more-itertools-replace",
@@ -276,7 +299,8 @@
       "repo": "more-itertools/more-itertools",
       "status": "validated",
       "validation_runs": 3,
-      "validation_note": "validate.py --runs 3 passed in phase 2 after task-spec fix"
+      "validation_note": "validate.py --runs 3 passed in phase 2 after task-spec fix",
+      "split": "holdout"
     },
     {
       "id": "py-packaging-cf2cdf0",
@@ -316,7 +340,8 @@
       "repo": "pytoolz/toolz",
       "status": "validated",
       "validation_runs": 1,
-      "validation_note": "VALID py-toolz-d2eba03: failed before, passed after (1 runs each)"
+      "validation_note": "VALID py-toolz-d2eba03: failed before, passed after (1 runs each)",
+      "split": "dev"
     }
   ],
   "phase": "phase-1 (2026-12-23)",
