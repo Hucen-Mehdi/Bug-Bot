@@ -9,10 +9,11 @@ from bugbot.core.state import RunLifecycle, RunState
 from bugbot.diagnosis.analyzer import analyze_bug
 from bugbot.execution.sandbox import run_in_sandbox
 from bugbot.models.gateway import create_gateway
-from bugbot.patches.apply import apply_patch
-from bugbot.patches.generator import generate_patch
-from bugbot.patches.rollback import rollback_patch
+from bugbot.patches.edit import apply_edits
+from bugbot.core.errors import PatchError
+from bugbot.patches.generator import generate_edits
 from bugbot.repository.inspector import inspect_repository
+from bugbot.repository.context import select_evidence
 from bugbot.github.pull_requests import publish_pull_request
 from bugbot.repository.language import detect_languages
 from bugbot.repository.manager import clone_repository
@@ -105,11 +106,7 @@ class Orchestrator:
             if not evidence:
                 raise BugBotError("No readable source files found.")
 
-            budget=self.settings.prompt_budget_chars;used=0;capped={}
-            for k,v in evidence.items():
-                if used>=budget: break
-                capped[k]=v[:budget-used];used+=len(capped[k])
-            evidence=capped
+            evidence = select_evidence(evidence, description, self.settings.prompt_budget_chars)
             lifecycle.transition(RunState.ANALYZING)
             diagnosis = analyze_bug(self.gateway, description, evidence)
 
@@ -118,20 +115,25 @@ class Orchestrator:
             for attempt in range(1, self.settings.max_attempts + 1):
                 lifecycle.transition(RunState.PATCHING)
 
-                patch = generate_patch(
-                    self.gateway,
-                    description,
-                    json.dumps({
-                        "root_cause": diagnosis.root_cause,
-                        "affected_files": diagnosis.affected_files,
-                        "explanation": diagnosis.explanation,
-                        "proposed_fix": diagnosis.proposed_fix,
-                    }),
-                    evidence,
-                )
-
-                apply_patch(repository, patch)
-                applied_patch = patch
+                feedback = "" if attempt == 1 else last_error
+                try:
+                    edits = generate_edits(
+                        self.gateway, description,
+                        json.dumps({
+                            "root_cause": diagnosis.root_cause,
+                            "affected_files": diagnosis.affected_files,
+                            "explanation": diagnosis.explanation,
+                            "proposed_fix": diagnosis.proposed_fix,
+                        }),
+                        evidence, feedback=feedback,
+                    )
+                    changed = apply_edits(repository, edits)
+                except (PatchError, BugBotError) as exc:
+                    last_error = str(exc)
+                    if attempt == self.settings.max_attempts:
+                        raise BugBotError(last_error) from exc
+                    continue
+                applied_patch = changed
 
                 lifecycle.transition(RunState.VERIFYING)
                 after_fix = run_in_sandbox(image, test_command, repository)
@@ -162,7 +164,8 @@ class Orchestrator:
                     return {"run_id": run_id, **record}
 
                 last_error = verification.reason
-                rollback_patch(repository, applied_patch)
+                subprocess.run(["git", "checkout", "--", *applied_patch],
+                               cwd=repository, capture_output=True, timeout=60)
                 applied_patch = None
 
                 if attempt == self.settings.max_attempts:
@@ -177,15 +180,12 @@ class Orchestrator:
                         )
                     except OSError:
                         continue
+                evidence = select_evidence(evidence, description, self.settings.prompt_budget_chars)
 
             raise BugBotError(last_error)
 
         except Exception as exc:
             if applied_patch and repository:
-                try:
-                    rollback_patch(repository, applied_patch)
-                except Exception as rollback_error:
-                    exc = BugBotError(
-                        f"{exc}; automatic rollback also failed: {rollback_error}"
-                    )
+                subprocess.run(["git", "checkout", "--", *applied_patch],
+                               cwd=repository, capture_output=True, timeout=60)
             fail(exc)
