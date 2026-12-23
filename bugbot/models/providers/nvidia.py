@@ -1,5 +1,7 @@
 """NVIDIA OpenAI-compatible chat completion adapter."""
 
+import json
+
 import requests
 
 from bugbot.core.config import Settings
@@ -29,11 +31,14 @@ class NvidiaProvider:
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0.2,
                     "max_tokens": self._max_tokens,
+                    "stream": True,
+                    "stream_options": {"include_usage": True},
                 },
                 timeout=self._timeout,
+                stream=True,
             )
             response.raise_for_status()
-            data = response.json()
+            data = self._read_stream(response)
         except requests.Timeout as exc:
             raise ModelError("Model request timed out.") from exc
         except requests.HTTPError as exc:
@@ -88,3 +93,45 @@ class NvidiaProvider:
             total_tokens=token_count("total_tokens"),
             finish_reason=finish_reason,
         )
+
+
+    @staticmethod
+    def _read_stream(response):
+        """Assemble an SSE stream into the non-streaming response shape."""
+        content_parts = []
+        finish_reason = None
+        usage = {}
+        model = None
+        saw_chunk = False
+        for line in response.iter_lines(decode_unicode=True):
+            if not line or not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                break
+            try:
+                chunk = json.loads(payload)
+            except ValueError:
+                continue
+            saw_chunk = True
+            model = chunk.get("model") or model
+            if isinstance(chunk.get("usage"), dict):
+                usage = chunk["usage"]
+            for choice in chunk.get("choices") or []:
+                delta = choice.get("delta") or {}
+                piece = delta.get("content")
+                if isinstance(piece, str):
+                    content_parts.append(piece)
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
+        if not saw_chunk:
+            # Provider ignored streaming; fall back to plain JSON body.
+            return response.json()
+        return {
+            "model": model,
+            "choices": [{
+                "message": {"content": "".join(content_parts)},
+                "finish_reason": finish_reason,
+            }],
+            "usage": usage,
+        }
