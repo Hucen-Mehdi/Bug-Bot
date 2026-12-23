@@ -24,6 +24,10 @@ class Settings:
     request_timeout_s: int
     workspace_root: Path
     log_level: str
+    model_max_tokens: int = 16000
+    model_retries: int = 2
+    prompt_budget_chars: int = 48000
+    fake_response_file: str = ""
 
     @classmethod
     def from_env(cls, env_file=None) -> "Settings":
@@ -41,8 +45,12 @@ class Settings:
                     "https://integrate.api.nvidia.com/v1",
                 ).rstrip("/"),
                 max_attempts=int(os.getenv("BUGBOT_MAX_ATTEMPTS", "3")),
+            model_max_tokens=int(os.getenv("BUGBOT_MODEL_MAX_TOKENS", "16000")),
+            model_retries=int(os.getenv("BUGBOT_MODEL_RETRIES", "2")),
+            prompt_budget_chars=int(os.getenv("BUGBOT_PROMPT_BUDGET_CHARS", "48000")),
+            fake_response_file=os.getenv("BUGBOT_FAKE_RESPONSE_FILE", ""),
                 max_cost_usd=float(os.getenv("BUGBOT_MAX_COST_USD", "2.00")),
-                request_timeout_s=int(os.getenv("BUGBOT_REQUEST_TIMEOUT", "120")),
+                request_timeout_s=int(os.getenv("BUGBOT_REQUEST_TIMEOUT", "300")),
                 workspace_root=Path(
                     os.getenv(
                         "BUGBOT_WORKSPACE_ROOT",
@@ -60,13 +68,13 @@ class Settings:
         return settings
 
     def validate(self) -> None:
-        if self.provider != "nvidia":
+        if self.provider not in {"nvidia", "fake"}:
             raise ConfigurationError(
                 f"Unsupported model provider: {self.provider}"
             )
         if not self.model:
             raise ConfigurationError("NVIDIA_MODEL is missing.")
-        if not self.api_key:
+        if self.provider == "nvidia" and not self.api_key:
             raise ConfigurationError("NVIDIA_API_KEY is missing.")
         if not self.base_url.startswith("https://"):
             raise ConfigurationError("Model API base URL must use HTTPS.")

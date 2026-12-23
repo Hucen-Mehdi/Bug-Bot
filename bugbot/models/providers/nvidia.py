@@ -13,6 +13,7 @@ class NvidiaProvider:
         self._api_key = settings.api_key
         self._endpoint = f"{settings.base_url}/chat/completions"
         self._timeout = settings.request_timeout_s
+        self._max_tokens = settings.model_max_tokens
         self._session = requests.Session()
 
     def complete(self, prompt: str) -> ModelResponse:
@@ -27,7 +28,7 @@ class NvidiaProvider:
                     "model": self._model,
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0.2,
-                    "max_tokens": 16000,
+                    "max_tokens": self._max_tokens,
                 },
                 timeout=self._timeout,
             )

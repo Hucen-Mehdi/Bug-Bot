@@ -1,7 +1,7 @@
 """GitHub repository cloning and workspace management."""
 
 import re
-import subprocess
+import os,re,subprocess
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -14,6 +14,8 @@ def clone_repository(
     timeout: int = 120,
 ) -> Path:
     parsed = urlparse(repo_url)
+    if os.getenv("BUGBOT_MODEL_PROVIDER")=="fake" and Path(repo_url).is_dir():
+        parsed = urlparse("https://github.com/local/"+Path(repo_url).name)
 
     if (
         parsed.scheme != "https"

@@ -69,6 +69,9 @@ class ModelGateway:
 
 
 def create_gateway(settings: Settings) -> ModelGateway:
+    if settings.provider == "fake":
+        from bugbot.models.providers.fake import FakeProvider
+        return ModelGateway(FakeProvider(settings))
     if settings.provider == "nvidia":
         from bugbot.models.providers.nvidia import NvidiaProvider
         return ModelGateway(NvidiaProvider(settings))

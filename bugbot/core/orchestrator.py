@@ -103,6 +103,11 @@ class Orchestrator:
             if not evidence:
                 raise BugBotError("No readable source files found.")
 
+            budget=self.settings.prompt_budget_chars;used=0;capped={}
+            for k,v in evidence.items():
+                if used>=budget: break
+                capped[k]=v[:budget-used];used+=len(capped[k])
+            evidence=capped
             lifecycle.transition(RunState.ANALYZING)
             diagnosis = analyze_bug(self.gateway, description, evidence)
 

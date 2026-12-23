@@ -22,8 +22,8 @@ class RepositoryFile:
 
 def inspect_repository(
     root: Path,
-    max_files: int = 100,
-    max_file_bytes: int = 100_000,
+    max_files: int = 25,
+    max_file_bytes: int = 12_000,
 ) -> list[RepositoryFile]:
     root = Path(root).resolve()
 
