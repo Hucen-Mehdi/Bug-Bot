@@ -42,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_cmd = sub.add_parser("inspect", help="list the source files Bug-Bot would consider in a local checkout")
     inspect_cmd.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
 
+    resume = sub.add_parser("resume", help="show or continue a saved run")
+    resume.add_argument("run_id")
     lang = sub.add_parser("languages", help="detect programming languages in a local checkout")
     lang.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
     return parser
@@ -72,6 +74,20 @@ def main(argv=None) -> int:
             root = _require_directory(args.path)
             languages = detect_languages(root)
             print(", ".join(languages) if languages else "no known languages detected")
+            return 0
+        if args.command == "resume":
+            from bugbot.storage.state import RunStateStore
+            settings = Settings.from_env()
+            state = RunStateStore.load(settings.workspace_root / "runs-state", args.run_id)
+            print(json.dumps(state, indent=2, default=str))
+            if state.get("status") == "completed":
+                return 0
+            inputs = state["inputs"]
+            record = Orchestrator(settings).run(
+                inputs["repository"], inputs["description"],
+                inputs["test_command"], inputs["image"],
+                expected_failure=inputs.get("expected_failure"))
+            print(json.dumps(record, indent=2, default=str))
             return 0
         if args.command == "run":
             settings = Settings.from_env()
