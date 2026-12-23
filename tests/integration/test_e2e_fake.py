@@ -24,7 +24,7 @@ def test_fake_provider_fixes_add(tmp_path):
     run_git(repo, "add", ".")
     run_git(repo, "commit", "-m", "fixture")
     diagnosis = {"root_cause": "add subtracts instead of adding", "affected_files": ["calc.py"], "explanation": "add returns a - b, so add(2, 3) is -1 instead of 5.", "proposed_fix": "Change return a - b to return a + b in calc.py."}
-    diff = "diff --git a/calc.py b/calc.py\n--- a/calc.py\n+++ b/calc.py\n@@ -1,2 +1,2 @@\n def add(a, b):\n-    return a - b\n+    return a + b\n"
+    diff = json.dumps({"edits": [{"path": "calc.py", "old": "    return a - b", "new": "    return a + b"}]})
     fake_file = tmp_path / "fake_response.txt"
     fake_file.write_text(json.dumps(diagnosis) + "\n---BUGBOT---\n" + diff)
     env = os.environ.copy()
