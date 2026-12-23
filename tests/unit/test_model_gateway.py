@@ -40,6 +40,7 @@ class GatewayTests(unittest.TestCase):
     def test_successful_response(self, post):
         post.return_value = Mock(
             status_code=200,
+            iter_lines=lambda decode_unicode=True: [],
             json=lambda: {
                 "model": "test-model",
                 "choices": [{
@@ -60,7 +61,7 @@ class GatewayTests(unittest.TestCase):
 
     @patch("bugbot.models.providers.nvidia.requests.Session.post")
     def test_rejects_empty_content(self, post):
-        post.return_value = Mock(json=lambda: {
+        post.return_value = Mock(iter_lines=lambda decode_unicode=True: [], json=lambda: {
             "choices": [{"message": {"content": ""}}]
         })
         with self.assertRaises(ModelError):
@@ -83,7 +84,7 @@ class GatewayTests(unittest.TestCase):
 
     @patch("bugbot.models.providers.nvidia.requests.Session.post")
     def test_rejects_invalid_response_structure(self, post):
-        post.return_value = Mock(json=lambda: {"choices": []})
+        post.return_value = Mock(iter_lines=lambda decode_unicode=True: [], json=lambda: {"choices": []})
         with self.assertRaises(ModelError):
             NvidiaProvider(settings()).complete("Test")
 
@@ -120,13 +121,13 @@ class GatewayTests(unittest.TestCase):
 
     @patch("bugbot.models.providers.nvidia.requests.Session.post")
     def test_rejects_non_object_json(self, post):
-        post.return_value = Mock(json=lambda: ["invalid"])
+        post.return_value = Mock(iter_lines=lambda decode_unicode=True: [], json=lambda: ["invalid"])
         with self.assertRaises(ModelError):
             NvidiaProvider(settings()).complete("Test")
 
     @patch("bugbot.models.providers.nvidia.requests.Session.post")
     def test_rejects_truncated_output(self, post):
-        post.return_value = Mock(json=lambda: {
+        post.return_value = Mock(iter_lines=lambda decode_unicode=True: [], json=lambda: {
             "choices": [{
                 "message": {"content": "partial output"},
                 "finish_reason": "length",
@@ -138,3 +139,47 @@ class GatewayTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetryAndLogTests(unittest.TestCase):
+    def _gateway(self, parts):
+        import tempfile
+        from bugbot.models.providers.fake import FakeProvider
+        f = tempfile.NamedTemporaryFile("w", delete=False)
+        f.write("\n---BUGBOT---\n".join(parts)); f.close()
+        s = settings()
+        object.__setattr__(s, "fake_response_file", f.name)
+        return ModelGateway(FakeProvider(s), retries=2, backoff_s=0)
+
+    def test_empty_then_success_is_logged_and_costed(self):
+        g = self._gateway(["__EMPTY__", "ok"])
+        self.assertEqual(g.complete("prompt").content, "ok")
+        self.assertEqual(g.requests, 2)
+        self.assertTrue(g.usage_incomplete)
+        self.assertEqual([c["ok"] for c in g.call_log], [False, True])
+        self.assertGreater(g.total_tokens, 0)
+
+    def test_timeout_exhausts_retries(self):
+        g = self._gateway(["__TIMEOUT__"])
+        with self.assertRaises(ModelError):
+            g.complete("prompt")
+        self.assertEqual(g.requests, 3)
+        self.assertEqual(len(g.call_log), 3)
+
+    def test_truncated_is_retried(self):
+        g = self._gateway(["__TRUNCATED__", "fine"])
+        self.assertEqual(g.complete("prompt").content, "fine")
+
+    @patch("bugbot.models.providers.nvidia.requests.Session.post")
+    def test_streaming_response_assembled(self, post):
+        lines = [
+            'data: {"model":"m","choices":[{"delta":{"content":"Hel"},"finish_reason":null}]}',
+            'data: {"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}',
+            "data: [DONE]",
+        ]
+        post.return_value = Mock(status_code=200,
+            iter_lines=lambda decode_unicode=True: iter(lines))
+        result = NvidiaProvider(settings()).complete("Test")
+        self.assertEqual(result.content, "Hello")
+        self.assertEqual(result.total_tokens, 5)
+        self.assertEqual(result.finish_reason, "stop")
