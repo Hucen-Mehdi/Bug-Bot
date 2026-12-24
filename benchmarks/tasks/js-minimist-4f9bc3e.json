@@ -12,6 +12,6 @@
   "test_files": [
     "test/parse.js"
   ],
-  "expect_in_failure": "failing",
+  "expect_in_failure": "not ok",
   "status": "candidate"
 }
