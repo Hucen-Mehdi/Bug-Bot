@@ -97,7 +97,7 @@ class NvidiaProvider:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
-        if "nemotron" in self._model.lower():
+        if any(k in self._model.lower() for k in ("nemotron", "glm", "kimi")):
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         return payload
 
