@@ -346,6 +346,102 @@
       "validation_runs": 1,
       "validation_note": "VALID py-toolz-d2eba03: failed before, passed after (1 runs each)",
       "split": "dev"
+    },
+    {
+      "id": "go-cobra-746ef07",
+      "language": "go",
+      "repo": "https://github.com/spf13/cobra.git",
+      "status": "candidate"
+    },
+    {
+      "id": "go-yaml-539c8e7",
+      "language": "go",
+      "repo": "https://github.com/go-yaml/yaml.git",
+      "status": "candidate"
+    },
+    {
+      "id": "js-debug-cac39b1",
+      "language": "javascript",
+      "repo": "https://github.com/debug-js/debug.git",
+      "status": "candidate"
+    },
+    {
+      "id": "js-ms-f0bc0a2",
+      "language": "javascript",
+      "repo": "https://github.com/vercel/ms.git",
+      "status": "candidate"
+    },
+    {
+      "id": "py-attrs-97f8d17",
+      "language": "python",
+      "repo": "https://github.com/python-attrs/attrs.git",
+      "status": "candidate"
+    },
+    {
+      "id": "py-attrs-af9c510",
+      "language": "python",
+      "repo": "https://github.com/python-attrs/attrs.git",
+      "status": "candidate"
+    },
+    {
+      "id": "py-jinja-66587ce",
+      "language": "python",
+      "repo": "https://github.com/pallets/jinja.git",
+      "status": "candidate"
+    },
+    {
+      "id": "py-parse-2c69194",
+      "language": "python",
+      "repo": "https://github.com/r1chardj0n3s/parse.git",
+      "status": "candidate"
+    },
+    {
+      "id": "py-sqlparse-3512a9d",
+      "language": "python",
+      "repo": "https://github.com/andialbrecht/sqlparse.git",
+      "status": "candidate"
+    },
+    {
+      "id": "py-sqlparse-bb3c50a",
+      "language": "python",
+      "repo": "https://github.com/andialbrecht/sqlparse.git",
+      "status": "candidate"
+    },
+    {
+      "id": "py-tenacity-b6201ec",
+      "language": "python",
+      "repo": "https://github.com/jd/tenacity.git",
+      "status": "candidate"
+    },
+    {
+      "id": "js-p-map-70479bf",
+      "language": "javascript",
+      "repo": "https://github.com/sindresorhus/p-map.git",
+      "status": "candidate"
+    },
+    {
+      "id": "js-commander-a6bcd2e",
+      "language": "javascript",
+      "repo": "https://github.com/tj/commander.js.git",
+      "status": "candidate"
+    },
+    {
+      "id": "go-toml-686c980",
+      "language": "go",
+      "repo": "https://github.com/pelletier/go-toml.git",
+      "status": "candidate"
+    },
+    {
+      "id": "go-toml-660e67f",
+      "language": "go",
+      "repo": "https://github.com/pelletier/go-toml.git",
+      "status": "candidate"
+    },
+    {
+      "id": "go-logrus-4fa184f",
+      "language": "go",
+      "repo": "https://github.com/sirupsen/logrus.git",
+      "status": "candidate"
     }
   ],
   "phase": "phase-1 (2026-12-23)",
