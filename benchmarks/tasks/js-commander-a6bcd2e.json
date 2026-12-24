@@ -1,0 +1,17 @@
+{
+  "id": "js-commander-a6bcd2e",
+  "language": "javascript",
+  "repo": "https://github.com/tj/commander.js.git",
+  "title": "Accept uppercase E exponent in negative numbers",
+  "issue_url": "https://github.com/tj/commander.js/commit/a6bcd2e",
+  "fix_commit": "a6bcd2e",
+  "parent_commit": "a6bcd2e^",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "node --test tests/negatives.test.js",
+  "test_files": [
+    "tests/negatives.test.js"
+  ],
+  "expect_in_failure": "ERR_ASSERTION",
+  "status": "candidate"
+}
