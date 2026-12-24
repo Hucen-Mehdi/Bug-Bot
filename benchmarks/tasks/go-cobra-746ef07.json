@@ -1,0 +1,17 @@
+{
+  "id": "go-cobra-746ef07",
+  "language": "go",
+  "repo": "https://github.com/spf13/cobra.git",
+  "title": "Prevent completions mutating os.Args",
+  "issue_url": "https://github.com/spf13/cobra/commit/746ef07",
+  "fix_commit": "746ef07",
+  "parent_commit": "746ef07^",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test -run TestCompletion .",
+  "test_files": [
+    "completions_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}
