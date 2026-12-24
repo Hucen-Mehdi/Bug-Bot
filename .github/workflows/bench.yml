@@ -1,0 +1,50 @@
+name: bench
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model id"
+        required: false
+        default: ""
+      split:
+        description: "dev, holdout or all"
+        required: false
+        default: ""
+      tasks:
+        description: "Comma-separated task ids (empty = trigger file)"
+        required: false
+        default: ""
+  push:
+    paths:
+      - "benchmarks/trigger.txt"
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Run benchmark
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          INPUT_MODEL: ${{ inputs.model }}
+          INPUT_SPLIT: ${{ inputs.split }}
+          INPUT_TASKS: ${{ inputs.tasks }}
+        run: |
+          MODEL="$INPUT_MODEL"; SPLIT="$INPUT_SPLIT"; TASKS="$INPUT_TASKS"
+          if [ -z "$TASKS" ] && [ -f benchmarks/trigger.txt ]; then
+            MODEL=$(grep '^model=' benchmarks/trigger.txt | cut -d= -f2-)
+            SPLIT=$(grep '^split=' benchmarks/trigger.txt | cut -d= -f2-)
+            TASKS=$(grep '^tasks=' benchmarks/trigger.txt | cut -d= -f2-)
+          fi
+          export NVIDIA_MODEL="${MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}"
+          python -m bugbot bench --split "${SPLIT:-dev}" --tasks "$TASKS" --results benchmarks/results.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-results
+          path: benchmarks/results.jsonl
+          if-no-files-found: ignore
