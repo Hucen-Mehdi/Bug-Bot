@@ -10,7 +10,7 @@ IGNORED_DIRS = {
 
 ALLOWED_EXTENSIONS = {
     ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
-    ".rs", ".toml", ".json", ".md", ".yaml", ".yml",
+    ".rs", ".go", ".toml", ".json", ".md", ".yaml", ".yml",
 }
 
 
@@ -22,8 +22,8 @@ class RepositoryFile:
 
 def inspect_repository(
     root: Path,
-    max_files: int = 25,
-    max_file_bytes: int = 12_000,
+    max_files: int = 500,
+    max_file_bytes: int = 2_000_000,
 ) -> list[RepositoryFile]:
     root = Path(root).resolve()
 
@@ -40,6 +40,8 @@ def inspect_repository(
         if path.is_symlink() or not path.is_file():
             continue
         if path.suffix.lower() not in ALLOWED_EXTENSIONS:
+            continue
+        if ".min." in path.name.lower():
             continue
 
         try:

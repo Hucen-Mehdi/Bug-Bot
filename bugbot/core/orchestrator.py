@@ -131,9 +131,10 @@ class Orchestrator:
             if not evidence:
                 raise BugBotError("No readable source files found.")
 
-            evidence = select_evidence(evidence, description, self.settings.prompt_budget_chars)
+            baseline_tail = ((baseline.stdout or "") + (baseline.stderr or ""))[-4000:]
+            evidence = select_evidence(evidence, description, self.settings.prompt_budget_chars, failure_output=baseline_tail)
             lifecycle.transition(RunState.ANALYZING)
-            diagnosis = Planner().plan(self.gateway, description, evidence)
+            diagnosis = Planner().plan(self.gateway, description, evidence, failure_output=baseline_tail)
             mark_phase("planner_s")
 
             last_error = "All patch attempts failed."
@@ -145,7 +146,7 @@ class Orchestrator:
                 if lifecycle.state is not RunState.PATCHING:
                     lifecycle.transition(RunState.PATCHING)
 
-                feedback = "" if attempt == 1 else last_error
+                feedback = ("Failing test output:\n" + baseline_tail) if attempt == 1 else last_error
                 try:
                     edits = Fixer().fix(self.gateway, description, diagnosis,
                                         evidence, feedback=feedback)
@@ -179,8 +180,8 @@ class Orchestrator:
                         try:
                             branch = "bugbot/" + uuid4().hex[:12]
                             title = "Fix: " + " ".join(description.split())[:100]
-                            body = "Automated fix by Bug-Bot.\n\n" + description + "\n\nLanguages: " + (", ".join(record.get("languages", [])) or "unknown") + "\nTests: " + test_command + "\n"
-                            for cmd in (["git", "checkout", "-b", branch], ["git", "add", "--", *diagnosis.affected_files], ["git", "-c", "user.name=Bug-Bot", "-c", "user.email=bugbot@localhost", "commit", "-m", title]):
+                            body = "This pull request was produced by an autonomous agent I built. Please tell me if you would rather not receive such contributions.\n\n" + description + "\n\nLanguages: " + (", ".join(record.get("languages", [])) or "unknown") + "\nTests: " + test_command + "\n"
+                            for cmd in (["git", "checkout", "-b", branch], ["git", "add", "--", *applied_patch], ["git", "-c", "user.name=Bug-Bot", "-c", "user.email=bugbot@localhost", "commit", "-m", title]):
                                 subprocess.run(cmd, cwd=repository, check=True, capture_output=True, text=True, timeout=120)
                             record["pull_request_url"] = publish_pull_request(repository, repo_url, branch, title, body, base=pr_base)
                         except Exception as exc:
@@ -193,7 +194,7 @@ class Orchestrator:
                     self.store.save(record)
                     return {"run_id": run_id, **record}
 
-                last_error = verification.reason
+                last_error = verification.reason + "\nPost-fix test output (tail):\n" + ((after_fix.stdout or "") + (after_fix.stderr or ""))[-4000:]
                 subprocess.run(["git", "checkout", "--", *applied_patch],
                                cwd=repository, capture_output=True, timeout=60)
                 applied_patch = None

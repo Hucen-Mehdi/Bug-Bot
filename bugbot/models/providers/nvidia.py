@@ -18,7 +18,7 @@ class NvidiaProvider:
         self._max_tokens = settings.model_max_tokens
         self._session = requests.Session()
 
-    def complete(self, prompt: str) -> ModelResponse:
+    def complete(self, prompt: str, attempt: int = 1) -> ModelResponse:
         try:
             response = self._session.post(
                 self._endpoint,
@@ -26,14 +26,7 @@ class NvidiaProvider:
                     "Authorization": f"Bearer {self._api_key}",
                     "Content-Type": "application/json",
                 },
-                json={
-                    "model": self._model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.2,
-                    "max_tokens": self._max_tokens,
-                    "stream": True,
-                    "stream_options": {"include_usage": True},
-                },
+                json=self._payload(prompt, attempt),
                 timeout=self._timeout,
                 stream=True,
             )
@@ -66,12 +59,11 @@ class NvidiaProvider:
         except (KeyError, IndexError, TypeError) as exc:
             raise ModelError("Model provider response has an invalid structure.") from exc
 
-        if not isinstance(content, str) or not content.strip():
-            raise ModelError("Model provider returned empty content.")
-
         finish_reason = choice.get("finish_reason")
         if finish_reason == "length":
             raise ModelError("Model output was truncated by the token limit.")
+        if not isinstance(content, str) or not content.strip():
+            raise ModelError(f"Model provider returned empty content (finish_reason={finish_reason}).")
 
         usage = data.get("usage") or {}
         if not isinstance(usage, dict):
@@ -94,6 +86,20 @@ class NvidiaProvider:
             finish_reason=finish_reason,
         )
 
+
+    def _payload(self, prompt, attempt):
+        payload = {
+            "model": self._model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.2,
+            # On retry after empty/length, change parameters: more room.
+            "max_tokens": self._max_tokens * (2 if attempt > 1 else 1),
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if "nemotron" in self._model.lower():
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        return payload
 
     @staticmethod
     def _read_stream(response):
@@ -119,7 +125,7 @@ class NvidiaProvider:
                 usage = chunk["usage"]
             for choice in chunk.get("choices") or []:
                 delta = choice.get("delta") or {}
-                piece = delta.get("content")
+                piece = delta.get("content") or delta.get("reasoning_content") if False else delta.get("content")
                 if isinstance(piece, str):
                     content_parts.append(piece)
                 if choice.get("finish_reason"):

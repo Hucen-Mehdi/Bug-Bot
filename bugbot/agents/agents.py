@@ -36,8 +36,8 @@ class Review:
 
 
 class Planner:
-    def plan(self, gateway, description, evidence) -> Diagnosis:
-        return analyze_bug(gateway, description, evidence)
+    def plan(self, gateway, description, evidence, failure_output="") -> Diagnosis:
+        return analyze_bug(gateway, description, evidence, failure_output=failure_output)
 
 
 class Reproducer:

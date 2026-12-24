@@ -42,6 +42,11 @@ def parse_edits(content: str) -> list[dict]:
     """Tolerant edit parsing: models wrap JSON in fences/prose and
     use variant key names (bench runs 3-4, py-parse)."""
     text = (content or "").strip()
+    blocks = re.findall(
+        r"(?m)^FILE:\s*(\S+)\s*\n<<<<<<< SEARCH\n(.*?)\n=======\n(.*?)\n>>>>>>> REPLACE",
+        text, flags=re.S)
+    if blocks:
+        return [{"path": a, "old": b, "new": c} for a, b, c in blocks]
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.M)
     data = None
     for candidate in (text, text[text.find("{"):text.rfind("}") + 1],

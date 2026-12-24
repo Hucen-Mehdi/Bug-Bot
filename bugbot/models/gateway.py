@@ -59,7 +59,10 @@ class ModelGateway:
             attempt += 1
             started = time.monotonic()
             try:
-                response = self._provider.complete(prompt)
+                try:
+                    response = self._provider.complete(prompt, attempt=attempt)
+                except TypeError:
+                    response = self._provider.complete(prompt)
             except ModelError as exc:
                 self.requests += 1
                 self.usage_incomplete = True
