@@ -454,11 +454,34 @@
       "split": "holdout"
     },
     {
-      "id": "go-logrus-4fa184f",
-      "language": "go",
-      "repo": "https://github.com/sirupsen/logrus.git",
-      "status": "validated",
-      "split": "dev"
+      "id": "py-boltons-6270b5e",
+      "language": "python",
+      "repo": "https://github.com/mahmoud/boltons.git",
+      "status": "candidate"
+    },
+    {
+      "id": "py-boltons-f387b64",
+      "language": "python",
+      "repo": "https://github.com/mahmoud/boltons.git",
+      "status": "candidate"
+    },
+    {
+      "id": "py-schema-15158c5",
+      "language": "python",
+      "repo": "https://github.com/keleshev/schema.git",
+      "status": "candidate"
+    },
+    {
+      "id": "py-schema-d81871b",
+      "language": "python",
+      "repo": "https://github.com/keleshev/schema.git",
+      "status": "candidate"
+    },
+    {
+      "id": "py-schema-481f2ee",
+      "language": "python",
+      "repo": "https://github.com/keleshev/schema.git",
+      "status": "candidate"
     }
   ],
   "phase": "phase-1 (2026-12-23)",
