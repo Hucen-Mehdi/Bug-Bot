@@ -13,5 +13,5 @@
     "tests/test_tenacity.py"
   ],
   "expect_in_failure": "FAILED",
-  "status": "candidate"
+  "status": "validated"
 }
