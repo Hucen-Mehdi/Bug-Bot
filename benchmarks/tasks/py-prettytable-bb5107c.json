@@ -8,7 +8,7 @@
   "parent_commit": "d473aac8746befb61166f1c6b2a7a784c30d066a",
   "image": "python:3.12-slim",
   "setup": "pip install -q pytest pytest-lazy-fixtures wcwidth && (pip install -q -e . || true)",
-  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider tests/test_prettytable.py -q",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider -o addopts='' tests/test_prettytable.py -q",
   "test_files": [
     "tests/test_prettytable.py"
   ],
