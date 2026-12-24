@@ -1,0 +1,17 @@
+{
+  "id": "py-tenacity-b6201ec",
+  "language": "python",
+  "repo": "https://github.com/jd/tenacity.git",
+  "title": "Only treat None and 0 as no wait",
+  "issue_url": "https://github.com/jd/tenacity/commit/b6201ec",
+  "fix_commit": "b6201ec",
+  "parent_commit": "b6201ec^",
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest hypothesis freezegun python-dateutil && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider -o addopts='' tests/test_tenacity.py -q",
+  "test_files": [
+    "tests/test_tenacity.py"
+  ],
+  "expect_in_failure": "FAILED",
+  "status": "candidate"
+}
