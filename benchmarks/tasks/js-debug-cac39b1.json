@@ -1,0 +1,17 @@
+{
+  "id": "js-debug-cac39b1",
+  "language": "javascript",
+  "repo": "https://github.com/debug-js/debug.git",
+  "title": "Fix debug depth",
+  "issue_url": "https://github.com/debug-js/debug/commit/cac39b1",
+  "fix_commit": "cac39b1",
+  "parent_commit": "cac39b1^",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "npx mocha test.node.js",
+  "test_files": [
+    "test.node.js"
+  ],
+  "expect_in_failure": "Error",
+  "status": "candidate"
+}
