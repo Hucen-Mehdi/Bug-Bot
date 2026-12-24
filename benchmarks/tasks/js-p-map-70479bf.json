@@ -13,5 +13,5 @@
     "test.js"
   ],
   "expect_in_failure": "fail",
-  "status": "candidate"
+  "status": "validated"
 }
