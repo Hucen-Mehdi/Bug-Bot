@@ -54,7 +54,11 @@ def summarise(rows: list[dict]) -> dict:
     solved = [r for r in rows if r["solved"]]
     costs = sorted(r["cost_usd"] for r in rows)
     times = sorted(r["seconds"] for r in rows)
-    median = lambda xs: xs[len(xs) // 2] if xs else 0
+    def median(xs):
+        if not xs:
+            return 0
+        mid = len(xs) // 2
+        return xs[mid] if len(xs) % 2 else (xs[mid - 1] + xs[mid]) / 2
     return {
         "tasks": len(rows),
         "solved": len(solved),
@@ -100,6 +104,7 @@ def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path) -> di
             row["reason"] = f"{type(exc).__name__}: {exc}"[:300]
             # Failed runs still spent model tokens; read usage off the
             # gateway instead of reporting a fake 0 (bench run 1 did).
+            row["phases"] = getattr(orchestrator, "last_phases", {}) or {}
             gateway = getattr(orchestrator, "gateway", None)
             if gateway is not None:
                 row["tokens"] = getattr(gateway, "total_tokens", 0) or 0

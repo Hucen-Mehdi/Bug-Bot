@@ -55,6 +55,7 @@ class Orchestrator:
             nonlocal _phase_started
             now = time.monotonic()
             phases[name] = round(phases.get(name, 0.0) + now - _phase_started, 1)
+            self.last_phases = dict(phases)
             _phase_started = now
 
         def usage_snapshot():

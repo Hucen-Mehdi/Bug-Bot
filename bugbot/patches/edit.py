@@ -81,6 +81,36 @@ def apply_edits(repository: Path, edits: list[dict],
             text = target.read_text(encoding="utf-8")
             count = text.count(edit["old"])
             if count == 0:
+                # Models often get indentation/trailing space slightly
+                # wrong (bench run 2, py-tenacity). Fall back to a
+                # unique whitespace-normalised line match.
+                file_lines = text.splitlines(keepends=True)
+                old_lines = [ln.strip() for ln in edit["old"].splitlines() if ln.strip()]
+                hits = []
+                if old_lines:
+                    stripped = [ln.strip() for ln in file_lines]
+                    for i in range(len(stripped) - len(old_lines) + 1):
+                        window = [x for x in stripped[i:i + len(old_lines) + 4] if x]
+                        if window[:len(old_lines)] == old_lines:
+                            # span until enough non-blank lines consumed
+                            j, seen = i, 0
+                            while j < len(file_lines) and seen < len(old_lines):
+                                if stripped[j]:
+                                    seen += 1
+                                j += 1
+                            hits.append((i, j))
+                if len(hits) == 1:
+                    i, j = hits[0]
+                    new_text = "".join(file_lines[:i]) + edit["new"].rstrip("\n") + "\n" + "".join(file_lines[j:])
+                    if target.suffix == ".py":
+                        try:
+                            ast.parse(new_text)
+                        except SyntaxError as exc:
+                            raise PatchError(f"Edit breaks Python syntax in {edit['path']}: {exc}") from exc
+                    originals.setdefault(target, text)
+                    target.write_text(new_text, encoding="utf-8")
+                    changed.append(edit["path"])
+                    continue
                 raise PatchError(
                     f"Old text not found in {edit['path']}. "
                     "Copy it exactly from the evidence, including indentation."

@@ -63,3 +63,10 @@ class LoadAndSelectTests(unittest.TestCase):
         self.assertEqual(select_tasks(tasks, ids=["t1"])[0]["id"], "t1")
         with self.assertRaises(ValueError):
             select_tasks(tasks, ids=["nope"])
+
+
+def test_median_even_count():
+    from bugbot.bench import summarise
+    rows = [{"solved": False, "cost_usd": 0.0, "seconds": 273.3},
+            {"solved": False, "cost_usd": 0.0, "seconds": 889.4}]
+    assert summarise(rows)["median_seconds"] == 581.4
