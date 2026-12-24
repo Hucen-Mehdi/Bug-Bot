@@ -11,11 +11,43 @@ from pathlib import Path
 
 
 def load_tasks(manifest_path: Path, split: str = "dev") -> list[dict]:
-    manifest = json.loads(Path(manifest_path).read_text())
-    tasks = [t for t in manifest["tasks"] if t.get("status") == "validated"]
-    if split == "all":
-        return tasks
-    return [t for t in tasks if t.get("split", "dev") == split]
+    """Validated tasks for a split, merged with benchmarks/tasks/<id>.json.
+
+    The manifest is only an index (id/language/repo/split/status); the
+    runnable details (parent/fix commits, test command, setup, image)
+    live in the per-task JSON files next to it.
+    """
+    manifest_path = Path(manifest_path)
+    manifest = json.loads(manifest_path.read_text())
+    tasks = []
+    for entry in manifest["tasks"]:
+        if entry.get("status") != "validated":
+            continue
+        if split != "all" and entry.get("split", "dev") != split:
+            continue
+        task = dict(entry)
+        detail = manifest_path.parent / "tasks" / f"{entry['id']}.json"
+        if detail.exists():
+            task.update(json.loads(detail.read_text()))
+            task["split"] = entry.get("split", "dev")
+            task["status"] = entry["status"]
+        tasks.append(task)
+    return tasks
+
+
+def select_tasks(tasks: list[dict], ids=None, limit=None, language=None):
+    """Filter by explicit ids (order preserved), language, then limit."""
+    if ids:
+        by_id = {t["id"]: t for t in tasks}
+        missing = [i for i in ids if i not in by_id]
+        if missing:
+            raise ValueError(f"unknown task id(s): {', '.join(missing)}")
+        tasks = [by_id[i] for i in ids]
+    if language:
+        tasks = [t for t in tasks if t.get("language") == language]
+    if limit:
+        tasks = tasks[:limit]
+    return tasks
 
 
 def summarise(rows: list[dict]) -> dict:
@@ -52,7 +84,11 @@ def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path) -> di
             record = orchestrator_factory().run(
                 task["repo"], task.get("title", task["id"]),
                 task["test"], task.get("image", "python:3.12-slim"),
-                expected_failure=task.get("expect_in_failure", "FAILED"))
+                expected_failure=task.get("expect_in_failure", "FAILED"),
+                setup_command=task.get("setup"),
+                parent_commit=task.get("parent_commit"),
+                fix_commit=task.get("fix_commit"),
+                test_files=task.get("test_files"))
             row["solved"] = record.get("status") == "completed"
             usage = record.get("model_usage", {})
             row["cost_usd"] = usage.get("cost_usd") or 0.0

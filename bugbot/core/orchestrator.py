@@ -7,7 +7,7 @@ from uuid import uuid4
 from bugbot.core.errors import BugBotError
 from bugbot.core.state import RunLifecycle, RunState
 from bugbot.agents.agents import Fixer, Planner, Reproducer, Reviewer
-from bugbot.execution.sandbox import run_in_sandbox
+from bugbot.execution.sandbox import prepare_image, run_in_sandbox
 from bugbot.models.gateway import create_gateway
 from bugbot.patches.edit import apply_edits
 from bugbot.core.errors import PatchError
@@ -33,7 +33,7 @@ class Orchestrator:
         self.gateway = create_gateway(settings)
         self.store = RunStore(settings.workspace_root / "history")
 
-    def run(self, repo_url, description, test_command, image, expected_failure=None, publish_pr=False, pr_base="main"):
+    def run(self, repo_url, description, test_command, image, expected_failure=None, publish_pr=False, pr_base="main", setup_command=None, parent_commit=None, fix_commit=None, test_files=None):
         test_command = normalize_test_command(test_command)
         self.gateway.reset_usage()
         lifecycle = RunLifecycle()
@@ -80,7 +80,14 @@ class Orchestrator:
             run_workspace.mkdir(parents=True, exist_ok=False)
             if not isinstance(expected_failure, str) or not expected_failure.strip():
                 raise BugBotError("An expected_failure marker is required to verify reproduction.")
-            repository = clone_repository(repo_url, run_workspace)
+            repository = clone_repository(
+                repo_url, run_workspace, parent_commit=parent_commit,
+                fix_commit=fix_commit, test_files=test_files)
+            if setup_command:
+                # PREPARE phase: deps installed with network on, no
+                # secrets, committed into the image the tests then run in.
+                image = prepare_image(image, setup_command,
+                                      f"bugbot-prepared-{run_id[:12]}")
             record["languages"] = detect_languages(repository)
             record["workspace"] = str(repository)
 

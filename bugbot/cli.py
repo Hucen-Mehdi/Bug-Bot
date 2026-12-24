@@ -48,6 +48,12 @@ def build_parser() -> argparse.ArgumentParser:
     bench = sub.add_parser("bench", help="run the benchmark and report solve rate/cost/time")
     bench.add_argument("--split", default="dev", choices=["dev", "holdout", "all"])
     bench.add_argument("--results", default="benchmarks/results.jsonl")
+    bench.add_argument("--tasks", default="",
+                       help="comma-separated task ids to run, in order")
+    bench.add_argument("--limit", type=int, default=0,
+                       help="run at most this many tasks")
+    bench.add_argument("--language", default="",
+                       help="only tasks in this language")
     resume = sub.add_parser("resume", help="show or continue a saved run")
     resume.add_argument("run_id")
     lang = sub.add_parser("languages", help="detect programming languages in a local checkout")
@@ -110,13 +116,45 @@ def main(argv=None) -> int:
                 "cost_usd": gateway.budget.spent_usd if gateway.budget else None,
                 "call_log": gateway.call_log,
             }, indent=2, default=str))
+            if os.getenv("GITHUB_ACTIONS") == "true":
+                cost = gateway.budget.spent_usd if gateway.budget else None
+                print("::notice title=Bug-Bot smoke::"
+                      f"model={response.model} "
+                      f"finish_reason={response.finish_reason} "
+                      f"prompt_tokens={response.prompt_tokens} "
+                      f"completion_tokens={response.completion_tokens} "
+                      f"total_tokens={response.total_tokens} "
+                      f"cost_usd={cost}")
             return 0
         if args.command == "bench":
-            from bugbot.bench import load_tasks, run_bench
+            from bugbot.bench import load_tasks, run_bench, select_tasks
             settings = Settings.from_env()
-            tasks = load_tasks(Path("benchmarks/manifest.json"), args.split)
+            tasks = select_tasks(
+                load_tasks(Path("benchmarks/manifest.json"), args.split),
+                ids=[t.strip() for t in args.tasks.split(",") if t.strip()],
+                limit=args.limit or None,
+                language=args.language or None)
+            print(f"bench: {len(tasks)} task(s), model {settings.model}")
             summary = run_bench(lambda: Orchestrator(settings), tasks, Path(args.results))
             print(json.dumps(summary, indent=2))
+            if os.getenv("GITHUB_ACTIONS") == "true":
+                print("::notice title=Bug-Bot bench::"
+                      f"model={settings.model} tasks={summary['tasks']} "
+                      f"solved={summary['solved']} "
+                      f"solve_rate={summary['solve_rate']} "
+                      f"total_cost_usd={summary['total_cost_usd']} "
+                      f"median_seconds={summary['median_seconds']}")
+                results = Path(args.results)
+                if results.exists():
+                    for line in results.read_text().splitlines():
+                        if line.strip():
+                            row = json.loads(line)
+                            print("::notice title=Bug-Bot bench task::"
+                                  f"{row['task_id']} solved={row['solved']} "
+                                  f"cost_usd={row['cost_usd']} "
+                                  f"tokens={row['tokens']} "
+                                  f"seconds={row['seconds']} "
+                                  f"reason={str(row['reason'])[:200]}")
             return 0
         if args.command == "resume":
             from bugbot.storage.state import RunStateStore

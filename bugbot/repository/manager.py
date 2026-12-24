@@ -12,6 +12,9 @@ def clone_repository(
     repo_url: str,
     workspace_root: Path,
     timeout: int = 120,
+    parent_commit: str | None = None,
+    fix_commit: str | None = None,
+    test_files: list[str] | None = None,
 ) -> Path:
     parsed = urlparse(repo_url)
     if os.getenv("BUGBOT_MODEL_PROVIDER")=="fake" and Path(repo_url).is_dir():
@@ -46,13 +49,23 @@ def clone_repository(
                 f"Destination already exists: {destination}"
             )
 
-        subprocess.run(
-            ["git", "clone", "--depth", "1", "--", repo_url, str(destination)],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
+        clone_cmd = ["git", "clone", "-q", "-c", "core.autocrlf=false"]
+        if not parent_commit:
+            clone_cmd += ["--depth", "1"]
+        clone_cmd += ["--", repo_url, str(destination)]
+        subprocess.run(clone_cmd, check=True, capture_output=True,
+                       text=True, timeout=max(timeout, 600))
+        if parent_commit:
+            # Benchmark snapshot: parent code + the fix commit's tests.
+            # The model never sees the fix itself.
+            for cmd in (["git", "checkout", "-q", parent_commit],
+                        ["git", "checkout", "-q", fix_commit, "--",
+                         *(test_files or [])],
+                        ["git", "reset", "-q"]):
+                if cmd[-1] == "--":
+                    continue
+                subprocess.run(cmd, cwd=destination, check=True,
+                               capture_output=True, text=True, timeout=120)
     except RepositoryError:
         raise
     except subprocess.TimeoutExpired as exc:

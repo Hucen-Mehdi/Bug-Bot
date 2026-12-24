@@ -19,3 +19,29 @@ class BenchTests(unittest.TestCase):
         summary = run_bench(lambda: Fake(), tasks, results)
         self.assertEqual(summary["tasks"], 1)
         self.assertEqual(summary["solved"], 1)
+
+class LoadAndSelectTests(unittest.TestCase):
+    def _manifest(self, root):
+        (root / "tasks").mkdir()
+        (root / "tasks" / "t1.json").write_text(json.dumps(
+            {"id": "t1", "repo": "https://github.com/a/b.git",
+             "test": "pytest -q", "setup": "pip install pytest",
+             "parent_commit": "aaa^", "fix_commit": "aaa",
+             "test_files": ["tests/test_x.py"], "title": "fix x"}))
+        (root / "manifest.json").write_text(json.dumps({"tasks": [
+            {"id": "t1", "language": "python", "repo": "a/b",
+             "status": "validated", "split": "dev"},
+            {"id": "t2", "language": "go", "repo": "a/c",
+             "status": "validated", "split": "holdout"}]}))
+        return root / "manifest.json"
+
+    def test_load_merges_task_details_and_split(self):
+        from bugbot.bench import select_tasks
+        root = Path(tempfile.mkdtemp())
+        tasks = load_tasks(self._manifest(root), "dev")
+        self.assertEqual([t["id"] for t in tasks], ["t1"])
+        self.assertEqual(tasks[0]["test"], "pytest -q")
+        self.assertEqual(tasks[0]["split"], "dev")
+        self.assertEqual(select_tasks(tasks, ids=["t1"])[0]["id"], "t1")
+        with self.assertRaises(ValueError):
+            select_tasks(tasks, ids=["nope"])
