@@ -13,5 +13,5 @@
     "completions_test.go"
   ],
   "expect_in_failure": "FAIL",
-  "status": "candidate"
+  "status": "validated"
 }
