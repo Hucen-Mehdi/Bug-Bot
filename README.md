@@ -174,7 +174,9 @@ tests/unit/            Unit tests (unittest style, pytest-compatible)
 The modular `bugbot` package is the actively developed implementation.
 `agent.py` remains as a working single-file fallback. Live end-to-end runs
 depend on Docker, network access to the model provider and a valid API key,
-so they are not exercised by the unit test suite.
+so they are not exercised by the unit test suite. The live smoke check
+(`python -m bugbot smoke`) runs in GitHub Actions and needs a repository
+secret named exactly `NVIDIA_API_KEY`.
 
 ## Current limitations
 
