@@ -11,6 +11,30 @@ from pathlib import Path
 from bugbot.core.errors import PatchError
 
 BLOCKED_PARTS = {".git", ".github", "node_modules", ".venv"}
+BLOCKED_NAMES = {".env", "credentials", "id_rsa", "id_ed25519"}
+BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
+TEST_PARTS = {"tests", "test", "__tests__", "spec"}
+
+
+def _is_secret_path(rel: Path) -> bool:
+    name = rel.name.lower()
+    return (
+        name in BLOCKED_NAMES
+        or name.startswith(".env.")
+        or name.startswith("credentials.")
+        or rel.suffix.lower() in BLOCKED_SUFFIXES
+    )
+
+
+def _is_test_path(rel: Path) -> bool:
+    name = rel.name.lower()
+    return (
+        bool(TEST_PARTS & {part.lower() for part in rel.parts[:-1]})
+        or name.startswith("test_")
+        or name.endswith(("_test.py", "_test.go", ".test.js", ".test.ts",
+                          ".spec.js", ".spec.ts"))
+        or name == "conftest.py"
+    )
 
 
 def parse_edits(content: str) -> list[dict]:
@@ -30,7 +54,8 @@ def parse_edits(content: str) -> list[dict]:
     return data
 
 
-def apply_edits(repository: Path, edits: list[dict]) -> list[str]:
+def apply_edits(repository: Path, edits: list[dict],
+                allowed_test_paths=()) -> list[str]:
     """Apply edits atomically-ish; return changed paths.
 
     On any failure, already-written files are restored.
@@ -43,6 +68,13 @@ def apply_edits(repository: Path, edits: list[dict]) -> list[str]:
             rel = Path(edit["path"])
             if rel.is_absolute() or ".." in rel.parts or BLOCKED_PARTS & set(rel.parts):
                 raise PatchError(f"Edit path not allowed: {edit['path']}")
+            if _is_secret_path(rel):
+                raise PatchError(f"Edit path is a secret file: {edit['path']}")
+            if _is_test_path(rel) and edit["path"] not in set(allowed_test_paths):
+                raise PatchError(
+                    f"Edit modifies an existing test not required by the "
+                    f"diagnosis: {edit['path']}"
+                )
             target = (repository / rel).resolve()
             if repository not in target.parents or not target.is_file():
                 raise PatchError(f"Edit target does not exist: {edit['path']}")
