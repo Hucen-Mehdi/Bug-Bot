@@ -188,7 +188,7 @@
       "id": "js-nanoid-0b2cec5",
       "language": "javascript",
       "repo": "ai/nanoid",
-      "status": "candidate",
+      "status": "rejected",
       "validation_runs": 0,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
@@ -232,7 +232,7 @@
       "id": "js-validator-js-a79ff98",
       "language": "javascript",
       "repo": "validatorjs/validator.js",
-      "status": "candidate",
+      "status": "rejected",
       "validation_runs": 0,
       "validation_note": "/npm/cli/releases/tag/v12.2.3\nnpm notice To update run: npm install -g npm@12.2.3\nnpm notice\nnpm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-23T17_05_57_888Z-debug-0.log"
     },
@@ -334,7 +334,7 @@
       "id": "py-soupsieve-854afe1",
       "language": "python",
       "repo": "facelessuser/soupsieve",
-      "status": "candidate",
+      "status": "rejected",
       "validation_runs": 0,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
     },
