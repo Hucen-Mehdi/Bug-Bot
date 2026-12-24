@@ -20,6 +20,24 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(summary["tasks"], 1)
         self.assertEqual(summary["solved"], 1)
 
+    def test_failed_task_reports_gateway_usage(self):
+        root = Path(tempfile.mkdtemp()); results = root / "r.jsonl"
+        class FakeBudget:
+            spent_usd = 0.25
+        class FakeGateway:
+            total_tokens = 1234
+            budget = FakeBudget()
+        class Fake:
+            gateway = FakeGateway()
+            def run(self, *a, **k):
+                raise RuntimeError("boom")
+        tasks = [{"id": "t1", "repo": "r", "test": "t"}]
+        run_bench(lambda: Fake(), tasks, results)
+        row = json.loads(results.read_text().strip())
+        self.assertFalse(row["solved"])
+        self.assertEqual(row["tokens"], 1234)
+        self.assertEqual(row["cost_usd"], 0.25)
+
 class LoadAndSelectTests(unittest.TestCase):
     def _manifest(self, root):
         (root / "tasks").mkdir()

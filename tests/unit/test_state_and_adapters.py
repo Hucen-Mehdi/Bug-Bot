@@ -13,6 +13,15 @@ class StateTests(unittest.TestCase):
         self.assertEqual(loaded["status"], "running")
         self.assertIn("started", (root / "abc123" / "events.jsonl").read_text())
 
+    def test_same_state_retry_is_noop(self):
+        from bugbot.core.state import RunLifecycle, RunState
+        lifecycle = RunLifecycle()
+        for state in (RunState.CLONING, RunState.REPRODUCING,
+                      RunState.ANALYZING, RunState.PATCHING):
+            lifecycle.transition(state)
+        lifecycle.transition(RunState.PATCHING)  # must not raise
+        self.assertEqual(lifecycle.state, RunState.PATCHING)
+
 class AdapterTests(unittest.TestCase):
     def test_detect_and_tag(self):
         root = Path(tempfile.mkdtemp())

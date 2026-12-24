@@ -138,7 +138,11 @@ class Orchestrator:
             last_error = "All patch attempts failed."
 
             for attempt in range(1, self.settings.max_attempts + 1):
-                lifecycle.transition(RunState.PATCHING)
+                # A failed fixer/reviewer/edit attempt leaves the lifecycle
+                # in PATCHING; retrying must not re-transition into it
+                # (bench run 1: 3/5 tasks died on patching -> patching).
+                if lifecycle.state is not RunState.PATCHING:
+                    lifecycle.transition(RunState.PATCHING)
 
                 feedback = "" if attempt == 1 else last_error
                 try:

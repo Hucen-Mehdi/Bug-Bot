@@ -34,6 +34,8 @@ class RunLifecycle:
         self.history = [self.state]
 
     def transition(self, new_state: RunState) -> None:
+        if new_state is self.state:
+            return  # retry within the same phase is not a transition
         if new_state not in TRANSITIONS[self.state]:
             raise BugBotError(
                 f"Invalid transition: {self.state.value} -> {new_state.value}"

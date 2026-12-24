@@ -80,8 +80,9 @@ def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path) -> di
         row = {"task_id": task["id"], "language": task.get("language"),
                "solved": False, "reason": "", "cost_usd": 0.0,
                "tokens": 0, "seconds": 0.0}
+        orchestrator = orchestrator_factory()
         try:
-            record = orchestrator_factory().run(
+            record = orchestrator.run(
                 task["repo"], task.get("title", task["id"]),
                 task["test"], task.get("image", "python:3.12-slim"),
                 expected_failure=task.get("expect_in_failure", "FAILED"),
@@ -97,6 +98,14 @@ def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path) -> di
             row["phases"] = record.get("phases", {})
         except Exception as exc:  # one bad task must not kill the bench
             row["reason"] = f"{type(exc).__name__}: {exc}"[:300]
+            # Failed runs still spent model tokens; read usage off the
+            # gateway instead of reporting a fake 0 (bench run 1 did).
+            gateway = getattr(orchestrator, "gateway", None)
+            if gateway is not None:
+                row["tokens"] = getattr(gateway, "total_tokens", 0) or 0
+                budget = getattr(gateway, "budget", None)
+                if budget is not None:
+                    row["cost_usd"] = round(budget.spent_usd, 6)
         row["seconds"] = round(time.monotonic() - started, 1)
         rows.append(row)
         with open(results_path, "a", encoding="utf-8") as fh:
