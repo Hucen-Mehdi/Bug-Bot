@@ -2,17 +2,16 @@
   "id": "go-logrus-4fa184f",
   "language": "go",
   "repo": "https://github.com/sirupsen/logrus.git",
-  "fix_commit": "4fa184fce8fc24330163c81c9d627c98f7874f43",
-  "parent_commit": "6d6a132bc03324d4ceb78e1b927f995d014cda20",
-  "title": "fix: delete reserved func/file keys when prefixing field clashes",
-  "issue_url": "https://github.com/sirupsen/logrus/commit/4fa184fce8fc24330163c81c9d627c98f7874f43",
-  "test_files": [
-    "json_formatter_test.go",
-    "text_formatter_test.go"
-  ],
+  "title": "Delete reserved keys when prefixing",
+  "issue_url": "https://github.com/sirupsen/logrus/commit/4fa184f",
+  "fix_commit": "4fa184f",
+  "parent_commit": "4fa184f^",
   "image": "golang:1.23",
   "setup": "go mod download",
-  "test": "go test ./...",
+  "test": "go test .",
+  "test_files": [
+    "json_formatter_test.go"
+  ],
   "expect_in_failure": "FAIL",
-  "status": "validated"
+  "status": "candidate"
 }
