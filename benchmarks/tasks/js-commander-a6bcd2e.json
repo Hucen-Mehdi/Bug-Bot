@@ -13,5 +13,5 @@
     "tests/negatives.test.js"
   ],
   "expect_in_failure": "ERR_ASSERTION",
-  "status": "candidate"
+  "status": "validated"
 }
