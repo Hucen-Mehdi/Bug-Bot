@@ -1,0 +1,17 @@
+{
+  "id": "py-parse-2c69194",
+  "language": "python",
+  "repo": "https://github.com/r1chardj0n3s/parse.git",
+  "title": "Bound ts day group",
+  "issue_url": "https://github.com/r1chardj0n3s/parse/commit/2c69194",
+  "fix_commit": "2c69194",
+  "parent_commit": "2c69194^",
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest hypothesis freezegun python-dateutil && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider -o addopts='' tests/test_bugs.py -q",
+  "test_files": [
+    "tests/test_bugs.py"
+  ],
+  "expect_in_failure": "FAILED",
+  "status": "candidate"
+}
