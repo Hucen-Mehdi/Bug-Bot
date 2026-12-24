@@ -1,0 +1,17 @@
+{
+  "id": "py-boltons-6270b5e",
+  "language": "python",
+  "repo": "https://github.com/mahmoud/boltons.git",
+  "title": "Fix remap namedtuples and chunk_ranges",
+  "issue_url": "https://github.com/mahmoud/boltons/commit/6270b5e",
+  "fix_commit": "6270b5e",
+  "parent_commit": "6270b5e^",
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider -o addopts='' tests/test_iterutils.py -q",
+  "test_files": [
+    "tests/test_iterutils.py"
+  ],
+  "expect_in_failure": "FAILED",
+  "status": "candidate"
+}
