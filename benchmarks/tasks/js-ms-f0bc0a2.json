@@ -1,0 +1,17 @@
+{
+  "id": "js-ms-f0bc0a2",
+  "language": "javascript",
+  "repo": "https://github.com/vercel/ms.git",
+  "title": "Support negative numbers",
+  "issue_url": "https://github.com/vercel/ms/commit/f0bc0a2",
+  "fix_commit": "f0bc0a2",
+  "parent_commit": "f0bc0a2^",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "npx mocha tests.js",
+  "test_files": [
+    "tests.js"
+  ],
+  "expect_in_failure": "failing",
+  "status": "candidate"
+}
