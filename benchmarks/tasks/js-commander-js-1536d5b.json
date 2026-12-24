@@ -8,10 +8,10 @@
   "parent_commit": "c807ce933836d0d99719bac82ee477f3d7eb4268",
   "image": "node:20-slim",
   "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
-  "test": "npx mocha tests/options.optsWithGlobals.test.js",
+  "test": "node --test tests/options.optsWithGlobals.test.js",
   "test_files": [
     "tests/options.optsWithGlobals.test.js"
   ],
-  "expect_in_failure": "failing",
+  "expect_in_failure": "ERR_ASSERTION",
   "status": "candidate"
 }
