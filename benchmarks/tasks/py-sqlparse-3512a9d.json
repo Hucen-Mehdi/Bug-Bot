@@ -1,0 +1,17 @@
+{
+  "id": "py-sqlparse-3512a9d",
+  "language": "python",
+  "repo": "https://github.com/andialbrecht/sqlparse.git",
+  "title": "Fix formatter crashes on malformed grouped input",
+  "issue_url": "https://github.com/andialbrecht/sqlparse/commit/3512a9d",
+  "fix_commit": "3512a9d",
+  "parent_commit": "3512a9d^",
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest hypothesis freezegun python-dateutil && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider -o addopts='' tests/test_regressions.py -q",
+  "test_files": [
+    "tests/test_regressions.py"
+  ],
+  "expect_in_failure": "FAILED",
+  "status": "candidate"
+}
