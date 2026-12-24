@@ -457,31 +457,36 @@
       "id": "py-boltons-6270b5e",
       "language": "python",
       "repo": "https://github.com/mahmoud/boltons.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     },
     {
       "id": "py-boltons-f387b64",
       "language": "python",
       "repo": "https://github.com/mahmoud/boltons.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     },
     {
       "id": "py-schema-15158c5",
       "language": "python",
       "repo": "https://github.com/keleshev/schema.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "holdout"
     },
     {
       "id": "py-schema-d81871b",
       "language": "python",
       "repo": "https://github.com/keleshev/schema.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     },
     {
       "id": "py-schema-481f2ee",
       "language": "python",
       "repo": "https://github.com/keleshev/schema.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     }
   ],
   "phase": "phase-1 (2026-12-23)",
