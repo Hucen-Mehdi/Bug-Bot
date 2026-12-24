@@ -1,0 +1,17 @@
+{
+  "id": "go-toml-686c980",
+  "language": "go",
+  "repo": "https://github.com/pelletier/go-toml.git",
+  "title": "Honor MarshalText on named string types",
+  "issue_url": "https://github.com/pelletier/go-toml/commit/686c980",
+  "fix_commit": "686c980",
+  "parent_commit": "686c980^",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test .",
+  "test_files": [
+    "marshaler_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}
