@@ -42,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_cmd = sub.add_parser("inspect", help="list the source files Bug-Bot would consider in a local checkout")
     inspect_cmd.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
 
+    smoke = sub.add_parser("smoke", help="one small live model call: streaming, usage, cost")
     bench = sub.add_parser("bench", help="run the benchmark and report solve rate/cost/time")
     bench.add_argument("--split", default="dev", choices=["dev", "holdout", "all"])
     bench.add_argument("--results", default="benchmarks/results.jsonl")
@@ -77,6 +78,21 @@ def main(argv=None) -> int:
             root = _require_directory(args.path)
             languages = detect_languages(root)
             print(", ".join(languages) if languages else "no known languages detected")
+            return 0
+        if args.command == "smoke":
+            from bugbot.models.gateway import create_gateway
+            settings = Settings.from_env()
+            gateway = create_gateway(settings)
+            response = gateway.complete("Reply with exactly: OK")
+            print(json.dumps({
+                "model": response.model, "content": response.content[:100],
+                "finish_reason": response.finish_reason,
+                "prompt_tokens": response.prompt_tokens,
+                "completion_tokens": response.completion_tokens,
+                "total_tokens": response.total_tokens,
+                "cost_usd": gateway.budget.spent_usd if gateway.budget else None,
+                "call_log": gateway.call_log,
+            }, indent=2, default=str))
             return 0
         if args.command == "bench":
             from bugbot.bench import load_tasks, run_bench
