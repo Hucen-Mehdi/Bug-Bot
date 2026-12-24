@@ -13,5 +13,5 @@
     "tests/test_iterutils.py"
   ],
   "expect_in_failure": "FAILED",
-  "status": "candidate"
+  "status": "validated"
 }
