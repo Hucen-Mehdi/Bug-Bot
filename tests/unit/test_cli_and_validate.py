@@ -1,8 +1,10 @@
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 from pathlib import Path
 
 import validate
@@ -26,6 +28,16 @@ class CliTests(unittest.TestCase):
             code = cli_main(["inspect", "/no/such/directory"])
         self.assertEqual(code, 2)
         self.assertIn("error:", err.getvalue())
+
+    def test_error_becomes_github_actions_annotation_without_secrets(self):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            with redirect_stdout(out), redirect_stderr(err):
+                code = cli_main(["inspect", "/no/such/nvapi-secret123"])
+        self.assertEqual(code, 2)
+        self.assertIn("::error title=Bug-Bot error::", out.getvalue())
+        self.assertNotIn("nvapi-secret123", out.getvalue() + err.getvalue())
+        self.assertIn("nvapi-***", out.getvalue())
 
     def test_no_command_shows_help_and_returns_2(self):
         out = io.StringIO()

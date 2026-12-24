@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
 from pathlib import Path
 
@@ -51,6 +53,21 @@ def build_parser() -> argparse.ArgumentParser:
     lang = sub.add_parser("languages", help="detect programming languages in a local checkout")
     lang.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
     return parser
+
+
+def _report_error(exc: Exception) -> None:
+    """Print a clean error; in GitHub Actions also emit a public annotation.
+
+    Actions logs need sign-in, but annotations are visible on the run page,
+    so a failing smoke/CI run shows its reason without opening the log.
+    Secret-looking tokens are redacted before anything is printed.
+    """
+    message = re.sub(r"nvapi-[A-Za-z0-9_-]+", "nvapi-***", str(exc))
+    message = re.sub(r"(?i)bearer\s+\S+", "Bearer ***", message)
+    print(f"error: {message}", file=sys.stderr)
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=Bug-Bot error::{escaped[:500]}")
 
 
 def _require_directory(path: str) -> Path:
@@ -124,7 +141,7 @@ def main(argv=None) -> int:
                 return 1
             return 0 if record.get("status") == "completed" else 1
     except BugBotError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        _report_error(exc)
         return 2
     parser.print_help()
     return 2
