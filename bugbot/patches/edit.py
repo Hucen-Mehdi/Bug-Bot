@@ -6,6 +6,7 @@ so a malformed hunk can never reach `git apply`.
 
 import ast
 import json
+import re
 from pathlib import Path
 
 from bugbot.core.errors import PatchError
@@ -38,20 +39,41 @@ def _is_test_path(rel: Path) -> bool:
 
 
 def parse_edits(content: str) -> list[dict]:
-    try:
-        data = json.loads(content)
-    except ValueError as exc:
-        raise PatchError(f"Edits are not valid JSON: {exc}") from exc
+    """Tolerant edit parsing: models wrap JSON in fences/prose and
+    use variant key names (bench runs 3-4, py-parse)."""
+    text = (content or "").strip()
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.M)
+    data = None
+    for candidate in (text, text[text.find("{"):text.rfind("}") + 1],
+                      text[text.find("["):text.rfind("]") + 1]):
+        if not candidate:
+            continue
+        for attempt in (candidate, re.sub(r",\s*([}\]])", r"\1", candidate)):
+            try:
+                data = json.loads(attempt)
+                break
+            except ValueError:
+                continue
+        if data is not None:
+            break
+    if data is None:
+        raise PatchError("Edits are not valid JSON.")
     if isinstance(data, dict):
-        data = data.get("edits")
+        data = data.get("edits") or data.get("patches") or [data]
     if not isinstance(data, list) or not data:
         raise PatchError('Expected {"edits": [{"path","old","new"}, ...]}.')
+    edits = []
     for edit in data:
-        if not isinstance(edit, dict) or not all(
-            isinstance(edit.get(k), str) and edit[k] for k in ("path", "old")
-        ) or not isinstance(edit.get("new"), str):
+        if not isinstance(edit, dict):
             raise PatchError(f"Invalid edit block: {edit!r}")
-    return data
+        path = edit.get("path") or edit.get("file") or edit.get("filename")
+        old = edit.get("old") or edit.get("search") or edit.get("old_text") or edit.get("before")
+        new = edit.get("new", edit.get("replace", edit.get("new_text", edit.get("after"))))
+        if not (isinstance(path, str) and path and isinstance(old, str) and old
+                and isinstance(new, str)):
+            raise PatchError(f"Invalid edit block: {edit!r}")
+        edits.append({"path": path, "old": old, "new": new})
+    return edits
 
 
 def apply_edits(repository: Path, edits: list[dict],

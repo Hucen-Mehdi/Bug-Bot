@@ -70,3 +70,9 @@ def test_median_even_count():
     rows = [{"solved": False, "cost_usd": 0.0, "seconds": 273.3},
             {"solved": False, "cost_usd": 0.0, "seconds": 889.4}]
     assert summarise(rows)["median_seconds"] == 581.4
+
+
+def test_parse_edits_tolerant():
+    from bugbot.patches.edit import parse_edits
+    assert parse_edits('```json\n{"edits":[{"file":"a.py","search":"x","replace":"y",}]}\n```')[0]["path"] == "a.py"
+    assert parse_edits('Here: [{"path":"b.py","old":"1","new":"2"}] done')[0]["new"] == "2"

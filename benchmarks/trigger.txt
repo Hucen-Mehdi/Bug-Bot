@@ -1,4 +1,4 @@
-model=nvidia/nemotron-3.5-lightning-30b-a3b
+model=z-ai/glm-5.3-flash
 split=dev
 tasks=py-parse-2c69194,py-tenacity-b6201ec
-run=4
+run=5
