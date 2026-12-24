@@ -6,7 +6,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [go-go-humanize-40736da, go-uuid-a2b2b32, js-commander-js-1536d5b, js-minimist-4f9bc3e, js-nanoid-0b2cec5, js-range-parser-f4bf173, js-slugify-8d8c538, js-validator-js-a79ff98, py-dateutil-d23ff76, py-marshmallow-5761bea, py-packaging-cf2cdf0, py-prettytable-bb5107c, py-python-dotenv-f215c02, py-soupsieve-854afe1]
+                task: [js-commander-js-1536d5b, js-minimist-4f9bc3e, py-dateutil-d23ff76, py-marshmallow-5761bea, py-packaging-cf2cdf0, py-prettytable-bb5107c, py-python-dotenv-f215c02, go-cobra-746ef07, go-yaml-539c8e7, js-debug-cac39b1, js-ms-f0bc0a2, py-attrs-97f8d17, py-attrs-af9c510, py-jinja-66587ce, py-parse-2c69194, py-sqlparse-3512a9d, py-sqlparse-bb3c50a, py-tenacity-b6201ec, js-p-map-70479bf, js-commander-a6bcd2e, go-toml-686c980, go-toml-660e67f, go-logrus-4fa184f]
+                
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
