@@ -1,0 +1,17 @@
+{
+  "id": "go-toml-660e67f",
+  "language": "go",
+  "repo": "https://github.com/pelletier/go-toml.git",
+  "title": "Validate temporal ranges when marshaling",
+  "issue_url": "https://github.com/pelletier/go-toml/commit/660e67f",
+  "fix_commit": "660e67f",
+  "parent_commit": "660e67f^",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test .",
+  "test_files": [
+    "marshaler_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}
