@@ -1,0 +1,17 @@
+{
+  "id": "go-yaml-539c8e7",
+  "language": "go",
+  "repo": "https://github.com/go-yaml/yaml.git",
+  "title": "Fix decoding of merge tags",
+  "issue_url": "https://github.com/go-yaml/yaml/commit/539c8e7",
+  "fix_commit": "539c8e7",
+  "parent_commit": "539c8e7^",
+  "image": "golang:1.23",
+  "setup": "go mod download",
+  "test": "go test -run TestDecode .",
+  "test_files": [
+    "decode_test.go"
+  ],
+  "expect_in_failure": "FAIL",
+  "status": "candidate"
+}
