@@ -136,9 +136,10 @@
       "id": "js-commander-js-1536d5b",
       "language": "javascript",
       "repo": "tj/commander.js",
-      "status": "candidate",
+      "status": "validated",
       "validation_runs": 0,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "holdout"
     },
     {
       "id": "js-cookie-e100428",
@@ -147,7 +148,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "js-dayjs-dad46e6",
@@ -165,7 +166,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "js-lodash-879aaa9",
@@ -174,7 +175,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "VALID ja-lodash-879aaa9: failed before, passed after (1 runs each)",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "js-minimist-4f9bc3e",
@@ -208,7 +209,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "VALID ja-qs-9e15288: failed before, passed after (1 runs each)",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "js-range-parser-f4bf173",
@@ -217,7 +218,7 @@
       "status": "validated",
       "validation_runs": 0,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "js-slugify-8d8c538",
@@ -243,7 +244,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "VALID py-boltons-1e6c795: failed before, passed after (1 runs each)",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "py-cachetools-ec33a65",
@@ -252,7 +253,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "py-click-7e2545f",
@@ -278,15 +279,16 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "py-marshmallow-5761bea",
       "language": "python",
       "repo": "marshmallow-code/marshmallow",
-      "status": "candidate",
+      "status": "validated",
       "validation_runs": 0,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "py-mistune-b3aa5b9",
@@ -295,7 +297,7 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
-      "split": "holdout"
+      "split": "dev"
     },
     {
       "id": "py-more-itertools-replace",
@@ -304,15 +306,16 @@
       "status": "validated",
       "validation_runs": 3,
       "validation_note": "validate.py --runs 3 passed in phase 2 after task-spec fix",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "py-packaging-cf2cdf0",
       "language": "python",
       "repo": "pypa/packaging",
-      "status": "candidate",
+      "status": "validated",
       "validation_runs": 0,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "py-prettytable-bb5107c",
@@ -326,9 +329,10 @@
       "id": "py-python-dotenv-f215c02",
       "language": "python",
       "repo": "theskumar/python-dotenv",
-      "status": "candidate",
+      "status": "validated",
       "validation_runs": 0,
-      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending"
+      "validation_note": "phase 2 candidate; screening incomplete or spec fix pending",
+      "split": "dev"
     },
     {
       "id": "py-soupsieve-854afe1",
@@ -345,13 +349,14 @@
       "status": "validated",
       "validation_runs": 1,
       "validation_note": "VALID py-toolz-d2eba03: failed before, passed after (1 runs each)",
-      "split": "dev"
+      "split": "holdout"
     },
     {
       "id": "go-cobra-746ef07",
       "language": "go",
       "repo": "https://github.com/spf13/cobra.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     },
     {
       "id": "go-yaml-539c8e7",
@@ -363,13 +368,15 @@
       "id": "js-debug-cac39b1",
       "language": "javascript",
       "repo": "https://github.com/debug-js/debug.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     },
     {
       "id": "js-ms-f0bc0a2",
       "language": "javascript",
       "repo": "https://github.com/vercel/ms.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "holdout"
     },
     {
       "id": "py-attrs-97f8d17",
@@ -387,61 +394,71 @@
       "id": "py-jinja-66587ce",
       "language": "python",
       "repo": "https://github.com/pallets/jinja.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     },
     {
       "id": "py-parse-2c69194",
       "language": "python",
       "repo": "https://github.com/r1chardj0n3s/parse.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     },
     {
       "id": "py-sqlparse-3512a9d",
       "language": "python",
       "repo": "https://github.com/andialbrecht/sqlparse.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "holdout"
     },
     {
       "id": "py-sqlparse-bb3c50a",
       "language": "python",
       "repo": "https://github.com/andialbrecht/sqlparse.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     },
     {
       "id": "py-tenacity-b6201ec",
       "language": "python",
       "repo": "https://github.com/jd/tenacity.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     },
     {
       "id": "js-p-map-70479bf",
       "language": "javascript",
       "repo": "https://github.com/sindresorhus/p-map.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "holdout"
     },
     {
       "id": "js-commander-a6bcd2e",
       "language": "javascript",
       "repo": "https://github.com/tj/commander.js.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     },
     {
       "id": "go-toml-686c980",
       "language": "go",
       "repo": "https://github.com/pelletier/go-toml.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     },
     {
       "id": "go-toml-660e67f",
       "language": "go",
       "repo": "https://github.com/pelletier/go-toml.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "holdout"
     },
     {
       "id": "go-logrus-4fa184f",
       "language": "go",
       "repo": "https://github.com/sirupsen/logrus.git",
-      "status": "candidate"
+      "status": "validated",
+      "split": "dev"
     }
   ],
   "phase": "phase-1 (2026-12-23)",
