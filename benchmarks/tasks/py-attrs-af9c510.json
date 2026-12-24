@@ -1,0 +1,17 @@
+{
+  "id": "py-attrs-af9c510",
+  "language": "python",
+  "repo": "https://github.com/python-attrs/attrs.git",
+  "title": "Fix validators.disabled nesting",
+  "issue_url": "https://github.com/python-attrs/attrs/commit/af9c510",
+  "fix_commit": "af9c510",
+  "parent_commit": "af9c510^",
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest hypothesis freezegun python-dateutil && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider -o addopts='' tests/test_validators.py -q",
+  "test_files": [
+    "tests/test_validators.py"
+  ],
+  "expect_in_failure": "FAILED",
+  "status": "candidate"
+}
