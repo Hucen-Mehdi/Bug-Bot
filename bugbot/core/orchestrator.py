@@ -126,7 +126,7 @@ class Orchestrator:
                     review = Reviewer().review(edits, diagnosis)
                     if not review.accepted:
                         raise PatchError(f"Reviewer rejected edits: {review.reason}")
-                    changed = apply_edits(repository, edits)
+                    changed = apply_edits(repository, edits, allowed_test_paths=diagnosis.affected_files)
                 except (PatchError, BugBotError) as exc:
                     last_error = str(exc)
                     if attempt == self.settings.max_attempts:
