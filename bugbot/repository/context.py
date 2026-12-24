@@ -50,7 +50,7 @@ def _windows(content: str, words: set[str], budget: int, context: int = 40) -> s
             spans.append((lo, hi))
     out, used = [], 0
     for lo, hi in spans:
-        piece = f"# lines {lo + 1}-{hi}\n" + "\n".join(lines[lo:hi]) + "\n"
+        piece = "\n".join(lines[lo:hi]) + "\n"
         if used + len(piece) > budget and out:
             break
         out.append(piece[:budget - used])
