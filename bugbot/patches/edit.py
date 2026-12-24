@@ -43,7 +43,7 @@ def parse_edits(content: str) -> list[dict]:
     use variant key names (bench runs 3-4, py-parse)."""
     text = (content or "").strip()
     blocks = re.findall(
-        r"(?m)^FILE:\s*(\S+)\s*\n<<<<<<< SEARCH\n(.*?)\n=======\n(.*?)\n>>>>>>> REPLACE",
+        r"(?m)^(?:FILE:\s*)?(\S+\.\w+)\s*\n<<<<<<< SEARCH\n(.*?)\n=======\n(.*?)\n>>>>>>> REPLACE",
         text, flags=re.S)
     if blocks:
         return [{"path": a, "old": b, "new": c} for a, b, c in blocks]

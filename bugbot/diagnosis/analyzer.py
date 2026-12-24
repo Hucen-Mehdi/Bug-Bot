@@ -75,8 +75,17 @@ Do not invent files, functions, or evidence.
             raise ValueError("Invalid diagnosis fields.")
 
         known_files = set(evidence)
-        if not set(affected_files).issubset(known_files):
+        normalized = []
+        for f in affected_files:
+            if f in known_files:
+                normalized.append(f)
+                continue
+            matches = [k for k in known_files if k.endswith("/" + f) or f.endswith("/" + k) or k.rsplit("/",1)[-1] == f.rsplit("/",1)[-1]]
+            if len(matches) == 1:
+                normalized.append(matches[0])
+        if not normalized:
             raise ValueError("Diagnosis references unknown files.")
+        affected_files = list(dict.fromkeys(normalized))
 
         return Diagnosis(
             root_cause=root_cause,
