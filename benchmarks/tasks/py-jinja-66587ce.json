@@ -1,0 +1,17 @@
+{
+  "id": "py-jinja-66587ce",
+  "language": "python",
+  "repo": "https://github.com/pallets/jinja.git",
+  "title": "Fix set failing within if",
+  "issue_url": "https://github.com/pallets/jinja/commit/66587ce",
+  "fix_commit": "66587ce",
+  "parent_commit": "66587ce^",
+  "image": "python:3.12-slim",
+  "setup": "pip install -q pytest hypothesis freezegun python-dateutil pytz simplejson markupsafe charset-normalizer idna urllib3 certifi truststore brotli zstandard && (pip install -q -e . || true)",
+  "test": "PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider -o addopts='' tests/test_regression.py -q",
+  "test_files": [
+    "tests/test_regression.py"
+  ],
+  "expect_in_failure": "FAILED",
+  "status": "candidate"
+}
