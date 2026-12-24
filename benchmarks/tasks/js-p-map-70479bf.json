@@ -1,0 +1,17 @@
+{
+  "id": "js-p-map-70479bf",
+  "language": "javascript",
+  "repo": "https://github.com/sindresorhus/p-map.git",
+  "title": "Fix pMapIterable exhausted iterator",
+  "issue_url": "https://github.com/sindresorhus/p-map/commit/70479bf",
+  "fix_commit": "70479bf",
+  "parent_commit": "70479bf^",
+  "image": "node:20-slim",
+  "setup": "npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps",
+  "test": "npx ava test.js",
+  "test_files": [
+    "test.js"
+  ],
+  "expect_in_failure": "fail",
+  "status": "candidate"
+}
