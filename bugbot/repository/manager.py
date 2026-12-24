@@ -50,7 +50,10 @@ def clone_repository(
             )
 
         clone_cmd = ["git", "clone", "-q", "-c", "core.autocrlf=false"]
-        if not parent_commit:
+        if parent_commit:
+            # Partial clone: history without blobs until checkout needs them.
+            clone_cmd += ["--filter=blob:none"]
+        else:
             clone_cmd += ["--depth", "1"]
         clone_cmd += ["--", repo_url, str(destination)]
         subprocess.run(clone_cmd, check=True, capture_output=True,

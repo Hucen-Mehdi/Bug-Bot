@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import time
 from uuid import uuid4
 
 from bugbot.core.errors import BugBotError
@@ -47,6 +48,14 @@ class Orchestrator:
         record = {"repository": repo_url, "description": description, "run_id": run_id}
         applied_patch = None
         repository = None
+        phases = {}
+        _phase_started = time.monotonic()
+
+        def mark_phase(name):
+            nonlocal _phase_started
+            now = time.monotonic()
+            phases[name] = round(phases.get(name, 0.0) + now - _phase_started, 1)
+            _phase_started = now
 
         def usage_snapshot():
             return {
@@ -60,6 +69,7 @@ class Orchestrator:
             }
 
         def fail(error):
+            record["phases"] = phases
             record["model_usage"] = usage_snapshot()
             if lifecycle.state not in {RunState.FAILED, RunState.COMPLETED}:
                 lifecycle.transition(RunState.FAILED)
@@ -83,6 +93,7 @@ class Orchestrator:
             repository = clone_repository(
                 repo_url, run_workspace, parent_commit=parent_commit,
                 fix_commit=fix_commit, test_files=test_files)
+            mark_phase("clone_s")
             if setup_command:
                 # PREPARE phase: deps installed with network on, no
                 # secrets, committed into the image the tests then run in.
@@ -91,6 +102,7 @@ class Orchestrator:
             record["languages"] = detect_languages(repository)
             record["workspace"] = str(repository)
 
+            mark_phase("setup_s")
             lifecycle.transition(RunState.REPRODUCING)
             baseline, reproduced = Reproducer().reproduce(
                 image, test_command, repository, expected_failure)
@@ -100,6 +112,7 @@ class Orchestrator:
                     "with the expected signature, without timing out."
                 )
 
+            mark_phase("reproduce_s")
             record["expected_failure"] = expected_failure
 
             files = inspect_repository(repository)
@@ -120,6 +133,7 @@ class Orchestrator:
             evidence = select_evidence(evidence, description, self.settings.prompt_budget_chars)
             lifecycle.transition(RunState.ANALYZING)
             diagnosis = Planner().plan(self.gateway, description, evidence)
+            mark_phase("planner_s")
 
             last_error = "All patch attempts failed."
 
@@ -144,6 +158,7 @@ class Orchestrator:
                 lifecycle.transition(RunState.VERIFYING)
                 after_fix = run_in_sandbox(image, test_command, repository)
                 verification = verify_fix(baseline, after_fix)
+                mark_phase("fix_verify_s")
 
                 if verification.passed:
                     lifecycle.transition(RunState.COMPLETED)
@@ -165,6 +180,7 @@ class Orchestrator:
                             record["pull_request_url"] = publish_pull_request(repository, repo_url, branch, title, body, base=pr_base)
                         except Exception as exc:
                             record["pull_request_error"] = f"{type(exc).__name__}: {exc}"
+                    record["phases"] = phases
                     record["model_usage"] = usage_snapshot()
                     state_store.event("completed", {"attempts": attempt})
                     state_store.snapshot({"run_id": run_id, "status": "completed",

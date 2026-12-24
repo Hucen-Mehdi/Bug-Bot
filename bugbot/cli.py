@@ -128,6 +128,8 @@ def main(argv=None) -> int:
             return 0
         if args.command == "bench":
             from bugbot.bench import load_tasks, run_bench, select_tasks
+            os.environ.setdefault("BUGBOT_MAX_ATTEMPTS", "2")
+            os.environ.setdefault("BUGBOT_REQUEST_TIMEOUT", "120")
             settings = Settings.from_env()
             tasks = select_tasks(
                 load_tasks(Path("benchmarks/manifest.json"), args.split),
@@ -154,7 +156,8 @@ def main(argv=None) -> int:
                                   f"cost_usd={row['cost_usd']} "
                                   f"tokens={row['tokens']} "
                                   f"seconds={row['seconds']} "
-                                  f"reason={str(row['reason'])[:200]}")
+                                  f"phases={row.get('phases', {})} "
+                                  f"reason={str(row['reason'])[:150]}")
             return 0
         if args.command == "resume":
             from bugbot.storage.state import RunStateStore

@@ -94,6 +94,7 @@ def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path) -> di
             row["cost_usd"] = usage.get("cost_usd") or 0.0
             row["tokens"] = usage.get("total_tokens") or 0
             row["reason"] = record.get("verification", "")
+            row["phases"] = record.get("phases", {})
         except Exception as exc:  # one bad task must not kill the bench
             row["reason"] = f"{type(exc).__name__}: {exc}"[:300]
         row["seconds"] = round(time.monotonic() - started, 1)
