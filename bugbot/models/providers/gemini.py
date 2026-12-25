@@ -43,7 +43,9 @@ class GeminiProvider(NvidiaProvider):
                 json={"contents": [{"parts": [{"text": prompt}]}],
                       "generationConfig": {
                           "temperature": 0.2,
-                          "maxOutputTokens": self._max_tokens * (2 if attempt > 1 else 1)}},
+                          "maxOutputTokens": self._max_tokens * (2 if attempt > 1 else 1),
+                          "thinkingConfig": {"thinkingBudget": int(
+                              __import__("os").getenv("GEMINI_THINKING_BUDGET", "0"))}}},
                 timeout=self._timeout)
             r.raise_for_status()
             data = r.json()
