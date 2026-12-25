@@ -155,7 +155,18 @@ class Orchestrator:
                         raise PatchError(f"Reviewer rejected edits: {review.reason}")
                     changed = apply_edits(repository, edits, allowed_test_paths=diagnosis.affected_files)
                 except (PatchError, BugBotError) as exc:
-                    last_error = str(exc)
+                    # Loop, don't hard-fail: give model the error AND the
+                    # exact current content of affected files so next
+                    # attempt copies real text (Hussain 2026-12-26).
+                    snippets = []
+                    for rel in (diagnosis.affected_files or [])[:3]:
+                        try:
+                            snippets.append(f"--- {rel} (current, exact) ---\n" +
+                                (repository / rel).read_text(encoding="utf-8", errors="replace")[:6000])
+                        except OSError:
+                            pass
+                    last_error = (str(exc) + "\nFix your edit using the exact "
+                                  "current file content below.\n" + "\n".join(snippets))
                     if attempt == self.settings.max_attempts:
                         raise BugBotError(last_error) from exc
                     continue

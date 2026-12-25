@@ -45,7 +45,7 @@ class Settings:
                 base_url=(os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
                           if os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower() == "gemini"
                           else os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")).rstrip("/"),
-                max_attempts=int(os.getenv("BUGBOT_MAX_ATTEMPTS", "3")),
+                max_attempts=int(os.getenv("BUGBOT_MAX_ATTEMPTS", "6")),
             model_max_tokens=int(os.getenv("BUGBOT_MODEL_MAX_TOKENS", "16000")),
             model_retries=int(os.getenv("BUGBOT_MODEL_RETRIES", "2")),
             prompt_budget_chars=int(os.getenv("BUGBOT_PROMPT_BUDGET_CHARS", "24000")),
