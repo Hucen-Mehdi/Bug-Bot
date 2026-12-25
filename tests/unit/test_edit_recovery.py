@@ -110,3 +110,27 @@ def test_stale_search_returns_nearby_actual_source_without_editing(tmp_path):
                                "new": "    return counter + 3"}])
     assert "return counter + 2" in str(caught.value)
     assert source.read_bytes() == original
+
+
+def test_block_prompt_shows_parseable_output_contract():
+    class FormatCheckingProvider:
+        def complete(self, prompt):
+            lines = prompt.splitlines()
+            start = lines.index("FILE: relative/path")
+            assert lines[start + 1:start + 6] == [
+                "<<<<<<< SEARCH",
+                "exact existing text",
+                "=======",
+                "replacement text",
+                ">>>>>>> REPLACE",
+            ]
+            return ModelResponse(
+                "\n".join(["FILE: app.py", "<<<<<<< SEARCH", "value = 1",
+                           "=======", "value = 2", ">>>>>>> REPLACE"]),
+                "fake", 10, 4, 14, "stop",
+            )
+
+    assert generate_edits(
+        FormatCheckingProvider(), "a synthetic value regression", "incorrect constant",
+        {"app.py": "value = 1\n"},
+    ) == [{"path": "app.py", "old": "value = 1", "new": "value = 2"}]

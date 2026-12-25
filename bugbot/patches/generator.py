@@ -6,13 +6,13 @@ from bugbot.core.untrusted import wrap_untrusted
 from bugbot.patches.edit import parse_edits
 
 BLOCK_FORMAT = (
-    "Return only complete blocks in this shape, one per edit:\\n"
-    "FILE: relative/path\\n"
-    "<<<<<<< SEARCH\\n"
-    "exact existing text\\n"
-    "=======\\n"
-    "replacement text\\n"
-    ">>>>>>> REPLACE\\n"
+    "Return only complete blocks in this shape, one per edit:\n"
+    "FILE: relative/path\n"
+    "<<<<<<< SEARCH\n"
+    "exact existing text\n"
+    "=======\n"
+    "replacement text\n"
+    ">>>>>>> REPLACE\n"
     "Start every block with FILE and close it with >>>>>>> REPLACE."
 )
 
