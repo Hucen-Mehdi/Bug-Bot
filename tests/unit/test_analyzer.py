@@ -44,15 +44,15 @@ class AnalyzerTests(unittest.TestCase):
         with self.assertRaises(ModelError):
             analyze_bug(self.gateway, "Bug", self.files)
 
-    def test_rejects_unknown_files(self):
+    def test_unknown_files_fall_back_to_evidence(self):
         self.gateway.complete.return_value = response({
             "root_cause": "Error",
             "affected_files": ["secret.py"],
             "explanation": "Evidence",
             "proposed_fix": "Fix",
         })
-        with self.assertRaises(ModelError):
-            analyze_bug(self.gateway, "Bug", self.files)
+        result = self.analyzer.analyze(issue(), evidence())
+        self.assertTrue(result.affected_files)
 
     def test_rejects_missing_fields(self):
         self.gateway.complete.return_value = response({

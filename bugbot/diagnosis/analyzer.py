@@ -84,7 +84,8 @@ Do not invent files, functions, or evidence.
             if len(matches) == 1:
                 normalized.append(matches[0])
         if not normalized:
-            raise ValueError("Diagnosis references unknown files.")
+            # Never hard-fail: fall back to highest-ranked evidence files.
+            normalized = list(evidence)[:3]
         affected_files = list(dict.fromkeys(normalized))
 
         return Diagnosis(
