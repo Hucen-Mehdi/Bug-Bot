@@ -58,7 +58,11 @@ def test_duplicate_triggers_evidence_based_strategy_with_bounded_calls(tmp_path,
                 data = DIAGNOSIS
             elif index in (2, 3):
                 assert "rejected patch diff" not in prompt
-                data = {"edits": [WRONG]}
+                candidate = WRONG if index == 2 else {
+                    "path": "calc.py", "old": "def add(a, b):\n    return a - b",
+                    "new": "def add(a, b):\n    return a * b",
+                }
+                data = {"edits": [candidate]}
             elif index == 4:
                 assert "rejected patch diff" in prompt
                 assert "+    return a * b" in prompt

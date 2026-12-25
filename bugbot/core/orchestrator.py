@@ -171,6 +171,7 @@ class Orchestrator:
             latest_failure = baseline_tail
             edit_format = "blocks"
             failed_edit_sets: dict[str, RejectedPatch] = {}
+            failed_diffs: dict[str, RejectedPatch] = {}
             rejected: RejectedPatch | None = None
 
             def refresh_evidence(paths):
@@ -209,6 +210,18 @@ class Orchestrator:
                         )
                     changed = apply_edits(repository, edits, protected_paths=test_files or (),
                                           source_paths=source_paths)
+                    applied_patch = changed
+                    diff = subprocess.check_output(
+                        ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--", *sorted(changed)],
+                        cwd=repository, timeout=10,
+                    ).decode("utf-8", errors="replace")
+                    if diff and diff in failed_diffs:
+                        rejected = failed_diffs[diff]
+                        latest_failure = rejected.traceback[-4000:]
+                        subprocess.run(["git", "checkout", "--", *changed], cwd=repository,
+                                       capture_output=True, timeout=60, check=True)
+                        applied_patch = None
+                        raise RepeatedEditError("This source diff already failed verification. Change the repair strategy.")
                 except BudgetExceededError:
                     raise
                 except BugBotError as exc:
@@ -282,13 +295,10 @@ class Orchestrator:
 
                 post_fix_output = "\n".join((after_fix.stdout or "", after_fix.stderr or ""))
                 if attempt < self.settings.max_attempts:
-                    diff = subprocess.check_output(
-                        ["git", "diff", "--no-ext-diff", "--no-textconv", "--", *applied_patch],
-                        cwd=repository, timeout=10,
-                    ).decode("utf-8", errors="replace")
-                    failed_edit_sets[fingerprint] = RejectedPatch(
-                        diff, post_fix_output[-12000:], diagnosis.root_cause
-                    )
+                    failed = RejectedPatch(diff, post_fix_output[-12000:], diagnosis.root_cause)
+                    failed_edit_sets[fingerprint] = failed
+                    if diff:
+                        failed_diffs[diff] = failed
                 state_store.event("verification_rejected", {"attempt": attempt})
                 latest_failure = post_fix_output[-4000:]
                 last_error = (f"Original failing tests did not report explicit passes: {', '.join(sorted(missing))}"
