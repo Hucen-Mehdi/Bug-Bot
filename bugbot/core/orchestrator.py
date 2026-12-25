@@ -112,7 +112,8 @@ class Orchestrator:
             mark_phase("setup_s")
             lifecycle.transition(RunState.REPRODUCING)
             baseline, reproduced = Reproducer().reproduce(
-                image, test_command, repository, expected_failure)
+                image, test_command, repository, expected_failure,
+                expected_test_files=test_files)
             if not reproduced:
                 raise BugBotError(
                     "Bug reproduction inconclusive: baseline must fail "

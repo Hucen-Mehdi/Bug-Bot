@@ -1,5 +1,6 @@
 """Controlled subprocess execution for repository tests."""
 
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,27 @@ class TestResult:
     @property
     def passed(self) -> bool:
         return self.return_code == 0 and not self.timed_out
+
+
+def pytest_failure_nodes(result: TestResult, test_files: list[str]) -> list[str]:
+    """Require a pytest test failure in a pinned test file."""
+    if result.return_code != 1 or result.timed_out:
+        return []
+    output = result.stdout + "\n" + result.stderr
+    if re.search(r"^(?:ERROR |E\s+(?:ImportError|ModuleNotFoundError):)", output, re.MULTILINE):
+        return []
+    summary = output.rsplit("short test summary info", 1)[-1]
+    failures = re.finditer(
+        r"^(?:FAILED[ \t]+|SUBFAILED\([^\r\n]*\)[ \t]*(?:\r?\n)?[ \t]*)"
+        r"([^\r\n]+?)(?=[ \t]+-[ \t]+|\r?$)",
+        summary, re.MULTILINE,
+    )
+    permitted = set(test_files)
+    nodes = (match[1].strip() for match in failures)
+    return list(dict.fromkeys(
+        node for node in nodes
+        if "::" in node and node.split("::", 1)[0] in permitted
+    ))
 
 
 def run_test(

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from bugbot.diagnosis.analyzer import Diagnosis, analyze_bug
 from bugbot.execution.sandbox import run_in_sandbox
+from bugbot.execution.test_runner import pytest_failure_nodes
 from bugbot.patches.edit import BLOCKED_PARTS
 from bugbot.patches.generator import generate_edits
 
@@ -41,7 +42,8 @@ class Planner:
 
 
 class Reproducer:
-    def reproduce(self, image, test_command, repository, expected_failure):
+    def reproduce(self, image, test_command, repository, expected_failure, *,
+                  expected_test_files=None):
         baseline = run_in_sandbox(image, test_command, repository)
         output = (baseline.stdout or "") + (baseline.stderr or "")
         infrastructure = any(marker in output for marker in (
@@ -54,6 +56,10 @@ class Reproducer:
             and not infrastructure
             and (not expected_failure or expected_failure in output)
         )
+        if reproduced and expected_test_files and all(
+            path.endswith(".py") for path in expected_test_files
+        ) and any("pytest" in arg for arg in test_command):
+            reproduced = bool(pytest_failure_nodes(baseline, expected_test_files))
         return baseline, reproduced
 
 
