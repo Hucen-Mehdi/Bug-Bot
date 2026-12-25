@@ -51,7 +51,7 @@ class AnalyzerTests(unittest.TestCase):
             "explanation": "Evidence",
             "proposed_fix": "Fix",
         })
-        result = self.analyzer.analyze(issue(), evidence())
+        result = analyze_bug(self.gateway, "Bug", self.files)
         self.assertTrue(result.affected_files)
 
     def test_rejects_missing_fields(self):
