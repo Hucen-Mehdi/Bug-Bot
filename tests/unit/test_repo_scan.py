@@ -47,3 +47,18 @@ def test_discovery_runs_fixed_commands_and_rejects_unstable_failures(tmp_path, m
     report = scan_checkout(tmp_path, deadline=time.monotonic() + 10)
     assert report[0]["status"] == "unconfirmed_failure"
     assert calls == [["node", "--test", "--test-reporter=tap"]] * 2
+
+def test_passing_witness_rejects_skips_and_unrelated_tests():
+    from bugbot.repository.scan import passed_tests
+
+    tap = "ok 1 - same name # SKIP not executed\nok 2 - other test\n"
+    assert passed_tests("javascript", result(tap, 0)) == {"other test"}
+    pytest_output = "test_calc.py::test_expected SKIPPED [50%]\ntest_calc.py::test_other PASSED [100%]\n"
+    assert passed_tests("python", result(pytest_output, 0)) == {"test_calc.py::test_other"}
+    go = '{"Action":"pass","Package":"example.org/one","Test":"TestSame"}\n'
+    assert passed_tests("go", result(go, 0)) == {"example.org/one::TestSame"}
+
+
+def test_javascript_rejects_an_ambiguous_failure_name():
+    output = "not ok 1 - duplicated\nok 2 - duplicated\n# tests 2\n# fail 1"
+    assert _test_failures("javascript", result(output)) == ("ambiguous_test_identity", ())

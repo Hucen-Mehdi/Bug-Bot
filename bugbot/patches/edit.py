@@ -31,6 +31,11 @@ def _is_secret_path(rel: Path) -> bool:
 
 def _is_test_path(rel: Path) -> bool:
     name = rel.name.lower()
+    if rel.suffix.lower() in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}:
+        stem = rel.stem.lower()
+        if (stem == "test" or stem.startswith("test-")
+                or stem.endswith((".test", ".spec", "-test", "_test"))):
+            return True
     return (
         bool(TEST_PARTS & {part.lower() for part in rel.parts[:-1]})
         or name.startswith("test_")

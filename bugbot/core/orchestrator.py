@@ -19,6 +19,7 @@ from bugbot.repository.context import select_evidence, select_retry_evidence
 from bugbot.repository.inspector import inspect_repository
 from bugbot.repository.language import detect_languages
 from bugbot.repository.manager import clone_repository
+from bugbot.repository.scan import ConfirmedFailure, passed_tests, remaining_seconds
 from bugbot.storage.run_store import RunStore
 from bugbot.storage.state import RunStateStore
 from bugbot.validation.verifier import verify_fix
@@ -36,9 +37,10 @@ class Orchestrator:
         self.gateway = create_gateway(settings)
         self.store = RunStore(settings.workspace_root / "history")
 
-    def run(self, repo_url, description, test_command, image, expected_failure=None, publish_pr=False, pr_base="main", setup_command=None, parent_commit=None, fix_commit=None, test_files=None, snapshot_cache=None):
+    def run(self, repo_url, description, test_command, image, expected_failure=None, publish_pr=False, pr_base="main", setup_command=None, parent_commit=None, fix_commit=None, test_files=None, snapshot_cache=None, *, handoff: ConfirmedFailure | None = None):
         test_command = normalize_test_command(test_command)
         self.gateway.reset_usage()
+        self.gateway.run_deadline = handoff.deadline if handoff else None
         lifecycle = RunLifecycle()
         run_id = uuid4().hex
         state_store = RunStateStore(self.settings.workspace_root / "runs-state", run_id)
@@ -68,6 +70,7 @@ class Orchestrator:
                 "total_tokens": self.gateway.total_tokens,
                 "usage_incomplete": self.gateway.usage_incomplete,
                 "cost_usd": round(self.gateway.budget.spent_usd, 6) if self.gateway.budget else None,
+                "cap_usd": self.gateway.budget.max_cost_usd if self.gateway.budget else None,
                 "call_log": self.gateway.call_log,
             }
 
@@ -85,40 +88,42 @@ class Orchestrator:
             state_store.snapshot({"run_id": run_id, "status": "failed",
                                   "inputs": inputs, "error": str(error)})
             self.store.save(record)
-            raise error
+            return record
 
         prepared_image = None
         try:
             lifecycle.transition(RunState.CLONING)
-            run_workspace = self.settings.workspace_root / "runs" / uuid4().hex
-            run_workspace.mkdir(parents=True, exist_ok=False)
-            if not isinstance(expected_failure, str) or not expected_failure.strip():
-                raise BugBotError("An expected_failure marker is required to verify reproduction.")
-            repository = clone_repository(
-                repo_url, run_workspace, parent_commit=parent_commit,
-                fix_commit=fix_commit, test_files=test_files,
-                snapshot_cache=snapshot_cache)
-            mark_phase("clone_s")
-            if setup_command:
-                # PREPARE phase: deps installed with network on, no
-                # secrets, committed into the image the tests then run in.
-                prepared_image = prepare_image(image, setup_command,
-                                               f"bugbot-prepared-{run_id[:12]}",
-                                               repository=repository)
-                image = prepared_image
+            if handoff:
+                repository = handoff.repository
+                record["reproduced_tests"] = list(handoff.tests)
+                lifecycle.transition(RunState.REPRODUCING)
+                baseline = handoff.baseline
+            else:
+                run_workspace = self.settings.workspace_root / "runs" / uuid4().hex
+                run_workspace.mkdir(parents=True, exist_ok=False)
+                if not isinstance(expected_failure, str) or not expected_failure.strip():
+                    raise BugBotError("An expected_failure marker is required to verify reproduction.")
+                repository = clone_repository(
+                    repo_url, run_workspace, parent_commit=parent_commit,
+                    fix_commit=fix_commit, test_files=test_files,
+                    snapshot_cache=snapshot_cache)
+                mark_phase("clone_s")
+                if setup_command:
+                    prepared_image = prepare_image(image, setup_command,
+                                                   f"bugbot-prepared-{run_id[:12]}",
+                                                   repository=repository)
+                    image = prepared_image
+                mark_phase("setup_s")
+                lifecycle.transition(RunState.REPRODUCING)
+                baseline, reproduced = Reproducer().reproduce(
+                    image, test_command, repository, expected_failure,
+                    expected_test_files=test_files)
+                if not reproduced:
+                    raise BugBotError(
+                        "Bug reproduction inconclusive: expected failing test did not reproduce."
+                    )
             record["languages"] = detect_languages(repository)
             record["workspace"] = str(repository)
-
-            mark_phase("setup_s")
-            lifecycle.transition(RunState.REPRODUCING)
-            baseline, reproduced = Reproducer().reproduce(
-                image, test_command, repository, expected_failure,
-                expected_test_files=test_files)
-            if not reproduced:
-                raise BugBotError(
-                    "Bug reproduction inconclusive: baseline must fail "
-                    "with the expected signature, without timing out."
-                )
 
             mark_phase("reproduce_s")
             record["expected_failure"] = expected_failure
@@ -199,11 +204,28 @@ class Orchestrator:
                 applied_patch = changed
 
                 lifecycle.transition(RunState.VERIFYING)
-                after_fix = run_in_sandbox(image, test_command, repository)
+                options = {}
+                if handoff:
+                    options = {
+                        "timeout": remaining_seconds(handoff.deadline, 90),
+                        "executable_tmp": handoff.language == "go",
+                    }
+                after_fix = run_in_sandbox(image, test_command, repository, **options)
                 verification = verify_fix(baseline, after_fix)
                 mark_phase("fix_verify_s")
 
-                if verification.passed:
+                missing = set()
+                if verification.passed and handoff:
+                    missing = set(handoff.tests) - passed_tests(handoff.language, after_fix)
+                if verification.passed and not missing:
+                    if handoff:
+                        record["verified_tests"] = list(handoff.tests)
+                        record["diff"] = subprocess.check_output(
+                            ["git", "diff", "--no-ext-diff", "--", *changed],
+                            cwd=repository, timeout=remaining_seconds(handoff.deadline, 10),
+                        ).decode("utf-8", errors="replace")
+                        if not record["diff"]:
+                            raise PatchError("Verification returned an empty source diff.")
                     lifecycle.transition(RunState.COMPLETED)
                     record.update({
                         "status": "completed",
@@ -232,7 +254,8 @@ class Orchestrator:
                     return {"run_id": run_id, **record}
 
                 latest_failure = ((after_fix.stdout or "") + (after_fix.stderr or ""))[-4000:]
-                last_error = verification.reason
+                last_error = (f"Original failing tests did not report explicit passes: {', '.join(sorted(missing))}"
+                              if missing else verification.reason)
                 attempted = applied_patch
                 subprocess.run(["git", "checkout", "--", *attempted],
                                cwd=repository, capture_output=True, timeout=60, check=True)
@@ -249,7 +272,10 @@ class Orchestrator:
             if applied_patch and repository:
                 subprocess.run(["git", "checkout", "--", *applied_patch],
                                cwd=repository, capture_output=True, timeout=60)
-            fail(exc)
+            failed = fail(exc)
+            if handoff and isinstance(exc, BugBotError):
+                return failed
+            raise
         finally:
             if prepared_image:
                 remove_prepared_image(prepared_image)

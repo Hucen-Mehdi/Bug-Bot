@@ -54,5 +54,5 @@ def test_scan_discovers_failure_from_repo_link_without_model(tmp_path, language,
     assert payload["model_requests"] == 0
     item, = payload["results"]
     assert (item["language"], item["status"]) == (language, "reproduced")
-    assert expected in item["tests"]
+    assert any(name.split("::")[-1] == expected or name == expected for name in item["tests"])
     assert len(item["fingerprint"]) == 64

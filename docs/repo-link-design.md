@@ -6,6 +6,16 @@ The intended input is a repository URL and, optionally, a ref or a requirement. 
 
 The current scan covers supported root layouts and existing tests. Passing tests do not prove a repository is bug-free. Finding failures in passing suites requires a separate test discovery capability that derives assertions from documented behavior, invariants, or public interfaces. Keep those generated checks separate from the patch author until they have independently failed on the original commit.
 
+## Implemented repo-only repair
+
+Run the entry point with a public GitHub URL.
+
+    python -m bugbot repair https://github.com/owner/repository
+
+No bug description or test command is required. The command scans supported root layouts and sends the first reproducible failing suite to the repair worker using the same checkout and prepared image. It returns a local diff only after the original failing tests explicitly pass and the suite exits successfully. A scan without a reproduced failure makes no model calls and cannot claim the repository is bug-free.
+
+The adapters cover pytest, Node's built-in test runner, and Go modules. JavaScript dependency preparation uses npm lockfiles with install scripts disabled. CommonJS dependencies are exposed through NODE_PATH. General ESM dependency resolution, custom test runners, and nested monorepo roots are outside this implementation. The repair worker uses the configured model and an estimated cap of at most USD 2 for the repair job, including retries.
+
 ## Workflow
 
 1. Resolve the URL to a commit. Identify Python, JavaScript, and Go roots using manifests and known layouts. Select deterministic test commands. Partition monorepos by supported roots before scheduling scans.

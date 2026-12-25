@@ -48,6 +48,7 @@ class ModelGateway:
         self.budget = budget
         self.prompt_tokens = 0
         self.completion_tokens = 0
+        self.run_deadline: float | None = None
         self.total_tokens = 0
         self.requests = 0
         self.usage_incomplete = False
@@ -67,7 +68,10 @@ class ModelGateway:
             raise ValueError("Prompt must be a non-empty string.")
 
         timeout = getattr(self._provider, "request_timeout_s", None)
-        deadline = time.monotonic() + timeout if isinstance(timeout, (int, float)) else None
+        provider_has_deadline = isinstance(timeout, (int, float))
+        deadline = time.monotonic() + timeout if provider_has_deadline else None
+        if self.run_deadline is not None:
+            deadline = min(self.run_deadline, deadline) if deadline is not None else self.run_deadline
         attempt = 0
         while True:
             remaining = deadline - time.monotonic() if deadline is not None else None
@@ -82,7 +86,7 @@ class ModelGateway:
                 reserved = self.budget.reserve(len(prompt.encode("utf-8")), output_cap)
             started = time.monotonic()
             try:
-                if deadline is not None:
+                if provider_has_deadline:
                     response = self._provider.complete(prompt, attempt=attempt, timeout_s=remaining)
                 elif self._accepts_attempt:
                     response = self._provider.complete(prompt, attempt=attempt)
