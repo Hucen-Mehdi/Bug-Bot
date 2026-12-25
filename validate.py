@@ -1,7 +1,13 @@
 """Check one benchmark bug: its test must FAIL before the fix and PASS after.
 Usage: python validate.py tasks/<name>.json
 """
-import argparse, json, re, subprocess, sys, tempfile, uuid
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import uuid
 from pathlib import Path
 
 RUNS = 3
