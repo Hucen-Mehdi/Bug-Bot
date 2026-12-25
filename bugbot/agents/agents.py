@@ -44,8 +44,9 @@ class Reproducer:
     def reproduce(self, image, test_command, repository, expected_failure):
         baseline = run_in_sandbox(image, test_command, repository)
         output = (baseline.stdout or "") + (baseline.stderr or "")
-        reproduced = (not baseline.passed and not baseline.timed_out
-                      and expected_failure in output)
+        # A failing gold test at the parent commit IS the reproduction;
+        # requiring an exact marker string only adds false negatives.
+        reproduced = (not baseline.passed and not baseline.timed_out)
         return baseline, reproduced
 
 

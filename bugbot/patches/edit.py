@@ -47,6 +47,23 @@ def parse_edits(content: str) -> list[dict]:
         text, flags=re.S)
     if blocks:
         return [{"path": a, "old": b, "new": c} for a, b, c in blocks]
+    # Unified-diff fallback: convert hunks to search/replace.
+    diff_edits = []
+    for m in re.finditer(r"(?m)^\+\+\+ b/(\S+)\n((?:@@[^\n]*\n(?:[ +\-][^\n]*\n?)+)+)", text):
+        path, body = m.group(1), m.group(2)
+        for hunk in re.split(r"(?m)^@@[^\n]*\n", body)[1:]:
+            old_lines, new_lines = [], []
+            for ln in hunk.splitlines():
+                if ln.startswith("-") and not ln.startswith("---"):
+                    old_lines.append(ln[1:])
+                elif ln.startswith("+") and not ln.startswith("+++"):
+                    new_lines.append(ln[1:])
+                elif ln.startswith(" "):
+                    old_lines.append(ln[1:]); new_lines.append(ln[1:])
+            if old_lines:
+                diff_edits.append({"path": path, "old": "\n".join(old_lines), "new": "\n".join(new_lines)})
+    if diff_edits:
+        return diff_edits
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.M)
     data = None
     for candidate in (text, text[text.find("{"):text.rfind("}") + 1],
