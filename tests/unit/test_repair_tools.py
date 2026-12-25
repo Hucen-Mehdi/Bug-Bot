@@ -154,3 +154,20 @@ def test_helium_never_falls_back_in_tool_mode(setup, monkeypatch):
     monkeypatch.setattr(provider, "_nvidia_fallback", lambda: pytest.fail("Unexpected fallback"))
     with pytest.raises(ModelError, match="429"):
         provider.complete("test")
+
+
+def test_helium_medium_thinking(setup, monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock
+    from bugbot.models.providers.gemini import GeminiProvider
+    provider = GeminiProvider(replace(setup[1], provider="gemini", model="gemini-helium"))
+    monkeypatch.setenv("GEMINI_THINKING_LEVEL", "medium")
+    monkeypatch.setenv("GEMINI_THINKING_BUDGET", "0")
+    post = Mock()
+    post.return_value.json.return_value = {
+        "candidates": [{"content": {"parts": [{"text": "test"}]}}],
+        "usageMetadata": {"candidatesTokenCount": 10, "thoughtsTokenCount": 20}}
+    monkeypatch.setattr(provider._session, "post", post)
+    assert provider.complete("test").completion_tokens == 30
+    config = post.call_args.kwargs["json"]["generationConfig"]
+    assert config["thinkingConfig"] == {"thinkingLevel": "MEDIUM"}

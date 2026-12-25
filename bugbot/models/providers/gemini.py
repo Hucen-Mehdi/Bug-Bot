@@ -38,6 +38,9 @@ class GeminiProvider(NvidiaProvider):
         import requests, time
         url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
                f"{self._model}:generateContent")
+        level = os.getenv("GEMINI_THINKING_LEVEL", "").strip().upper()
+        thinking = ({"thinkingLevel": level} if level else
+                    {"thinkingBudget": int(os.getenv("GEMINI_THINKING_BUDGET", "0"))})
         try:
             r = self._session.post(
                 url, headers={"x-goog-api-key": self._api_key,
@@ -46,8 +49,7 @@ class GeminiProvider(NvidiaProvider):
                       "generationConfig": {
                           "temperature": 0.2,
                           "maxOutputTokens": self._max_tokens * (2 if attempt > 1 else 1),
-                          "thinkingConfig": {"thinkingBudget": int(
-                              __import__("os").getenv("GEMINI_THINKING_BUDGET", "0"))}}},
+                          "thinkingConfig": thinking}},
                 timeout=self._timeout)
             r.raise_for_status()
             data = r.json()
@@ -70,9 +72,12 @@ class GeminiProvider(NvidiaProvider):
         if not content.strip():
             raise ModelError(f"Model provider returned empty content (finish_reason={finish}).")
         usage = data.get("usageMetadata") or {}
+        output = usage.get("candidatesTokenCount")
+        if output is not None:
+            output += usage.get("thoughtsTokenCount") or 0
         return ModelResponse(content=content, model=self._model,
             prompt_tokens=usage.get("promptTokenCount"),
-            completion_tokens=usage.get("candidatesTokenCount"),
+            completion_tokens=output,
             total_tokens=usage.get("totalTokenCount"), finish_reason=finish)
 
     def _nvidia_fallback(self):
