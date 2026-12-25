@@ -124,3 +124,33 @@ def test_budget_refuses_before_provider_call():
     with pytest.raises(ModelError, match="Budget exceeded"):
         gateway.complete("hello", timeout_s=10)
     assert gateway.requests == 0
+
+
+def test_bad_proposals_do_not_spin(setup):
+    bad = edit("answer = (")
+    different_reason = dict(bad, reason="reworded explanation")
+    with pytest.raises(BugBotError, match="Repeated duplicate"):
+        setup[2]([read(), bad, different_reason, read(), bad], None)
+
+
+def test_restore_missing_single_line_indent(setup):
+    root, cfg, _ = setup
+    original = "def f():\n    return 0\n"
+    tools = RepairTools(root, {"module.py": original}, [], "", "", [], cfg, [], time.monotonic()+5)
+    tools.read(read())
+    change = edit("return 1")
+    change["edits"][0].update(start=2, end=2)
+    tools.stage(change)
+    assert tools.pending[0]["module.py"] == "def f():\n    return 1\n"
+
+
+def test_helium_never_falls_back_in_tool_mode(setup, monkeypatch):
+    from dataclasses import replace
+    from bugbot.models.providers.gemini import GeminiProvider
+    provider = GeminiProvider(replace(setup[1], provider="gemini", model="gemini-helium"))
+    def quota(*args):
+        raise ModelError("HTTP 429")
+    monkeypatch.setattr(provider, "_native_complete", quota)
+    monkeypatch.setattr(provider, "_nvidia_fallback", lambda: pytest.fail("Unexpected fallback"))
+    with pytest.raises(ModelError, match="429"):
+        provider.complete("test")

@@ -67,6 +67,8 @@ class RepairTools:
         self.previous = None
         self.repeats = 0
         self.tested = set()
+        self.rejected = set()
+        self.duplicates = 0
         self.pending = None
         self.originals = {}
         self.last = ""
@@ -165,16 +167,33 @@ class RepairTools:
                 continue
             if name.endswith(".py"):
                 try:
-                    compile(value, name, "exec", dont_inherit=True)
+                    try:
+                        compile(value, name, "exec", dont_inherit=True)
+                    except IndentationError:
+                        # Only restore a missing prefix for a single replacement line.
+                        a, b, text = spans[0]
+                        if len(spans) != 1 or a != b or not text or text != text.lstrip() or "\n" in text:
+                            raise
+                        old = original.splitlines()[a-1]
+                        lines[a-1] = old[:len(old)-len(old.lstrip())] + text
+                        value = "\n".join(lines) + ("\n" if original.endswith("\n") else "")
+                        compile(value, name, "exec", dont_inherit=True)
                 except (SyntaxError, ValueError, OverflowError, RecursionError) as exc:
                     raise PatchError(f"Invalid Python in {name}: {exc}. Recheck indentation and ranges.") from exc
-            candidate[name] = value
+            if value != original:
+                candidate[name] = value
         if not candidate:
             raise PatchError("No change. Propose a different edit.")
         key = hashlib.sha256(json.dumps(candidate, sort_keys=True).encode()).digest()
         if key in self.tested:
-            raise PatchError("Duplicate patch rejected. Inspect another symbol and change hypothesis.")
+            self.duplicate()
         self.pending = candidate, diagnosis, key
+
+    def duplicate(self):
+        self.duplicates += 1
+        if self.duplicates >= 2:
+            raise BugBotError("Repeated duplicate proposals. Stopping without another test.")
+        raise PatchError("Duplicate patch rejected. Read another symbol and change hypothesis.")
 
     def restore(self):
         for path, data in self.originals.items():
@@ -238,7 +257,18 @@ class RepairTools:
                     result = self.search(call)
                 else:
                     if tool == "edit":
-                        self.stage(call)
+                        self.pending = None
+                        signature = hashlib.sha256(json.dumps(
+                            call.get("edits"), sort_keys=True).encode()).digest()
+                        if signature in self.rejected:
+                            self.duplicate()
+                        try:
+                            self.stage(call)
+                        except PatchError as exc:
+                            # Unread ranges can become valid after a read.
+                            if str(exc).startswith(("Invalid Python", "No change", "Overlapping")):
+                                self.rejected.add(signature)
+                            raise
                     if tool == "test" or call.get("test", True) is not False:
                         return self.apply()
                     result = "Staged. Call test to verify."
