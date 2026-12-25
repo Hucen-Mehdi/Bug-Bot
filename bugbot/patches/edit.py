@@ -5,6 +5,7 @@ so a malformed hunk can never reach `git apply`.
 """
 
 import ast
+import difflib
 import json
 import re
 from pathlib import Path
@@ -135,6 +136,30 @@ def parse_edits(content: str, default_path: str = "") -> list[dict]:
     return edits
 
 
+
+def _fuzzy_span(text, old):
+    """Locate old in text tolerantly: anchor on most-similar line window.
+    Models paraphrase/truncate SEARCH text (Helium 2026-12-26: 3/3 died
+    on exact match). Accept only a unique window >=0.75 similar."""
+    file_lines = text.splitlines()
+    old_lines = [ln for ln in old.splitlines() if ln.strip()]
+    if len(old_lines) < 2 or not file_lines:
+        return None
+    n = len(old_lines)
+    scored = []
+    for size in {n, max(1, n - 1), n + 1}:
+        for i in range(len(file_lines) - size + 1):
+            window = "\n".join(x.strip() for x in file_lines[i:i + size] if x.strip())
+            ratio = difflib.SequenceMatcher(None, window,
+                        "\n".join(x.strip() for x in old_lines)).ratio()
+            scored.append((ratio, i, i + size))
+    scored.sort(reverse=True)
+    if not scored or scored[0][0] < 0.85:
+        return None
+    if len(scored) > 1 and scored[1][0] > scored[0][0] - 0.05 and scored[1][1] != scored[0][1]:
+        return None
+    return scored[0][1], scored[0][2]
+
 def apply_edits(repository: Path, edits: list[dict],
                 allowed_test_paths=()) -> list[str]:
     """Apply edits atomically-ish; return changed paths.
@@ -192,10 +217,24 @@ def apply_edits(repository: Path, edits: list[dict],
                     target.write_text(new_text, encoding="utf-8")
                     changed.append(edit["path"])
                     continue
-                raise PatchError(
-                    f"Old text not found in {edit['path']}. "
-                    "Copy it exactly from the evidence, including indentation."
-                )
+                span = _fuzzy_span(text, edit["old"])
+                if span is None:
+                    raise PatchError(
+                        f"Old text not found in {edit['path']}. "
+                        "Copy it exactly from the evidence, including indentation."
+                    )
+                i, j = span
+                lines = text.splitlines(keepends=True)
+                new_text = "".join(lines[:i]) + edit["new"].rstrip("\n") + "\n" + "".join(lines[j:])
+                if target.suffix == ".py":
+                    try:
+                        ast.parse(new_text)
+                    except SyntaxError as exc:
+                        raise PatchError(f"Edit breaks Python syntax in {edit['path']}: {exc}") from exc
+                originals.setdefault(target, text)
+                target.write_text(new_text, encoding="utf-8")
+                changed.append(edit["path"])
+                continue
             if count > 1:
                 raise PatchError(
                     f"Old text matches {count} places in {edit['path']}. "

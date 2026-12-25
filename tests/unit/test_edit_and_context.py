@@ -65,3 +65,16 @@ class LooseFormatTests(unittest.TestCase):
                 return R("sorry, no edit") if self.n == 1 else R(
                     "FILE: a.py\n<<<<<<< SEARCH\nx=1\n=======\nx=2\n>>>>>>> REPLACE")
         self.assertEqual(generate_edits(G(), "bug", "diag", {})[0]["new"], "x=2")
+
+
+class FuzzyApplyTests(unittest.TestCase):
+    def test_paraphrased_old_text_applies(self):
+        import tempfile
+        from pathlib import Path
+        from bugbot.patches.edit import apply_edits
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "a.py"
+            f.write_text("def f():\n    return 1  # old\n\ndef g():\n    return 2\n")
+            apply_edits(Path(d), [{"path": "a.py", "old": "def f():\n    return 1",
+                                   "new": "def f():\n    return 10"}])
+            self.assertIn("return 10", f.read_text())
