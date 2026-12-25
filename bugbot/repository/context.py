@@ -121,7 +121,7 @@ def select_evidence(files: dict[str, str], description: str,
     # are prime suspects even when the title shares no words.
     focused, test_anchors = _failing_python_test_context(files, failure_output)
     locations.extend(test_anchors)
-    test_text = focused or "\\n".join(c for pth, c in files.items() if "test" in pth.lower())
+    test_text = focused or "\n".join(c for pth, c in files.items() if "test" in pth.lower())
     test_symbols = {w for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", test_text)}
 
     def score(item):
