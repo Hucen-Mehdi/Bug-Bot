@@ -20,6 +20,14 @@ class NvidiaProvider:
         self._max_tokens = settings.model_max_tokens
         self._session = requests.Session()
 
+    def complete_with_timeout(self, prompt, seconds):
+        previous = self._timeout
+        try:
+            self._timeout = min(seconds, previous)
+            return self.complete(prompt)
+        finally:
+            self._timeout = previous
+
     def complete(self, prompt: str, attempt: int = 1) -> ModelResponse:
         try:
             response = self._session.post(

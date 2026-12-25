@@ -28,6 +28,7 @@ class Settings:
     model_retries: int = 2
     prompt_budget_chars: int = 24000
     fake_response_file: str = ""
+    tool_repair: bool = False
 
     @classmethod
     def from_env(cls, env_file=None) -> "Settings":
@@ -37,6 +38,7 @@ class Settings:
         load_dotenv(env_file)
         try:
             settings = cls(
+                tool_repair=os.getenv("BUGBOT_TOOL_REPAIR", "0") == "1",
                 provider=os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower(),
                 model=(os.getenv("GEMINI_MODEL", "gemini-helium").strip()
                        if os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower() == "gemini"
@@ -55,7 +57,7 @@ class Settings:
                 workspace_root=Path(
                     os.getenv(
                         "BUGBOT_WORKSPACE_ROOT",
-                        str(Path.home() / ".bugbot" / "workspaces"),
+                        ".bugbot/workspaces" if os.path.expanduser("~") == "~" else "~/.bugbot/workspaces",
                     )
                 ).expanduser().resolve(),
                 log_level=os.getenv("BUGBOT_LOG_LEVEL", "INFO").upper(),

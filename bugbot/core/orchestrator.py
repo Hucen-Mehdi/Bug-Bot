@@ -1,10 +1,12 @@
 """Main autonomous bug-fixing workflow."""
 
+from dataclasses import replace
 import json
 import subprocess
 import time
 from uuid import uuid4
 
+from bugbot.agents.repair_tools import RepairTools, visible
 from bugbot.core.errors import BugBotError
 from bugbot.core.state import RunLifecycle, RunState
 from bugbot.agents.agents import Fixer, Planner, Reproducer, Reviewer
@@ -30,6 +32,9 @@ def normalize_test_command(test_command):
 
 class Orchestrator:
     def __init__(self, settings):
+        if settings.tool_repair:
+            settings = replace(settings, model_retries=0, max_cost_usd=min(2.0, settings.max_cost_usd),
+                               request_timeout_s=min(90, settings.request_timeout_s))
         self.settings = settings
         self.gateway = create_gateway(settings)
         self.store = RunStore(settings.workspace_root / "history")
@@ -48,6 +53,8 @@ class Orchestrator:
         record = {"repository": repo_url, "description": description, "run_id": run_id}
         applied_patch = None
         repository = None
+        deadline = time.monotonic() + 300
+        tools = None
         phases = {}
         _phase_started = time.monotonic()
 
@@ -107,6 +114,9 @@ class Orchestrator:
             lifecycle.transition(RunState.REPRODUCING)
             baseline, reproduced = Reproducer().reproduce(
                 image, test_command, repository, expected_failure)
+            if self.settings.tool_repair:
+                output = (baseline.stdout or "") + (baseline.stderr or "")
+                reproduced = reproduced and expected_failure in output and baseline.return_code not in (125, 126, 127)
             if not reproduced:
                 raise BugBotError(
                     "Bug reproduction inconclusive: baseline must fail "
@@ -120,6 +130,8 @@ class Orchestrator:
             evidence = {}
 
             for item in files:
+                if self.settings.tool_repair and not visible(repository, item.path):
+                    continue
                 path = repository / item.path
                 try:
                     evidence[item.path] = path.read_text(
@@ -132,9 +144,15 @@ class Orchestrator:
                 raise BugBotError("No readable source files found.")
 
             baseline_tail = ((baseline.stdout or "") + (baseline.stderr or ""))[-4000:]
-            evidence = select_evidence(evidence, description, self.settings.prompt_budget_chars, failure_output=baseline_tail)
+            ranked = select_evidence(evidence, description, self.settings.prompt_budget_chars, failure_output=baseline_tail)
             lifecycle.transition(RunState.ANALYZING)
-            diagnosis = Planner().plan(self.gateway, description, evidence, failure_output=baseline_tail)
+            if self.settings.tool_repair:
+                record["tools"] = []
+                tools = RepairTools(repository, evidence, test_files, description, baseline_tail,
+                                    ranked, self.settings, record["tools"], deadline)
+            else:
+                evidence = ranked
+                diagnosis = Planner().plan(self.gateway, description, evidence, failure_output=baseline_tail)
             mark_phase("planner_s")
 
             last_error = "All patch attempts failed."
@@ -146,38 +164,44 @@ class Orchestrator:
                 if lifecycle.state is not RunState.PATCHING:
                     lifecycle.transition(RunState.PATCHING)
 
-                feedback = ("Failing test output:\n" + baseline_tail) if attempt == 1 else last_error
-                try:
-                    edits = Fixer().fix(self.gateway, description, diagnosis,
-                                        evidence, feedback=feedback)
-                    review = Reviewer().review(edits, diagnosis)
-                    if not review.accepted:
-                        raise PatchError(f"Reviewer rejected edits: {review.reason}")
-                    changed = apply_edits(repository, edits, allowed_test_paths=diagnosis.affected_files)
-                except (PatchError, BugBotError) as exc:
-                    # Loop, don't hard-fail: give model the error AND the
-                    # exact current content of affected files so next
-                    # attempt copies real text (Hussain 2026-12-26).
-                    snippets = []
-                    for rel in (diagnosis.affected_files or [])[:3]:
-                        try:
-                            snippets.append(f"--- {rel} (current, exact) ---\n" +
-                                (repository / rel).read_text(encoding="utf-8", errors="replace")[:6000])
-                        except OSError:
-                            pass
-                    last_error = (str(exc) + "\nFix your edit using the exact "
-                                  "current file content below.\n" + "\n".join(snippets))
-                    if attempt == self.settings.max_attempts:
-                        raise BugBotError(last_error) from exc
-                    continue
+                if tools:
+                    changed, diagnosis = tools.propose(self.gateway)
+                else:
+                    feedback = ("Failing test output:\n" + baseline_tail) if attempt == 1 else last_error
+                    try:
+                        edits = Fixer().fix(self.gateway, description, diagnosis,
+                                            evidence, feedback=feedback)
+                        review = Reviewer().review(edits, diagnosis)
+                        if not review.accepted:
+                            raise PatchError(f"Reviewer rejected edits: {review.reason}")
+                        changed = apply_edits(repository, edits, allowed_test_paths=diagnosis.affected_files)
+                    except (PatchError, BugBotError) as exc:
+                        # Loop, don't hard-fail: give model the error AND the
+                        # exact current content of affected files so next
+                        # attempt copies real text (Hussain 2026-12-26).
+                        snippets = []
+                        for rel in (diagnosis.affected_files or [])[:3]:
+                            try:
+                                snippets.append(f"--- {rel} (current, exact) ---\n" +
+                                    (repository / rel).read_text(encoding="utf-8", errors="replace")[:6000])
+                            except OSError:
+                                pass
+                        last_error = (str(exc) + "\nFix your edit using the exact "
+                                      "current file content below.\n" + "\n".join(snippets))
+                        if attempt == self.settings.max_attempts:
+                            raise BugBotError(last_error) from exc
+                        continue
                 applied_patch = changed
 
                 lifecycle.transition(RunState.VERIFYING)
-                after_fix = run_in_sandbox(image, test_command, repository)
+                kwargs = {"timeout": tools.seconds()} if tools else {}
+                after_fix = run_in_sandbox(image, test_command, repository, **kwargs)
                 verification = verify_fix(baseline, after_fix)
                 mark_phase("fix_verify_s")
 
                 if verification.passed:
+                    if tools:
+                        tools.trace[-1]["passed"] = True
                     lifecycle.transition(RunState.COMPLETED)
                     record.update({
                         "status": "completed",
@@ -206,6 +230,12 @@ class Orchestrator:
                     return {"run_id": run_id, **record}
 
                 last_error = verification.reason + "\nPost-fix test output (tail):\n" + ((after_fix.stdout or "") + (after_fix.stderr or ""))[-4000:]
+                if tools:
+                    tools.failed_test(last_error)
+                    applied_patch = None
+                    if attempt == self.settings.max_attempts or after_fix.timed_out:
+                        raise BugBotError(last_error)
+                    continue
                 subprocess.run(["git", "checkout", "--", *applied_patch],
                                cwd=repository, capture_output=True, timeout=60)
                 applied_patch = None
@@ -227,7 +257,9 @@ class Orchestrator:
             raise BugBotError(last_error)
 
         except Exception as exc:
-            if applied_patch and repository:
+            if tools:
+                tools.restore()
+            elif applied_patch and repository:
                 subprocess.run(["git", "checkout", "--", *applied_patch],
                                cwd=repository, capture_output=True, timeout=60)
             fail(exc)

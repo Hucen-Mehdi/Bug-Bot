@@ -49,20 +49,28 @@ class ModelGateway:
         self.usage_incomplete = False
         self.call_log = []
 
-    def complete(self, prompt: str) -> ModelResponse:
+    def complete(self, prompt: str, *, timeout_s=None) -> ModelResponse:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt must be a non-empty string.")
 
-        reserved = self.budget.reserve(len(prompt)) if self.budget else 0.0
+        # Tool calls reserve one token per UTF-8 byte plus framing overhead.
+        # Budget.reserve uses a 4 chars/token estimate on the legacy path.
+        size = len(prompt) if timeout_s is None else 4 * (len(prompt.encode("utf8")) + 256)
+        reserved = self.budget.reserve(size) if self.budget else 0.0
         attempt = 0
         while True:
             attempt += 1
             started = time.monotonic()
             try:
-                try:
-                    response = self._provider.complete(prompt, attempt=attempt)
-                except TypeError:
+                if timeout_s is not None and hasattr(self._provider, "complete_with_timeout"):
+                    response = self._provider.complete_with_timeout(prompt, timeout_s)
+                elif timeout_s is not None:
                     response = self._provider.complete(prompt)
+                else:
+                    try:
+                        response = self._provider.complete(prompt, attempt=attempt)
+                    except TypeError:
+                        response = self._provider.complete(prompt)
             except ModelError as exc:
                 self.requests += 1
                 self.usage_incomplete = True

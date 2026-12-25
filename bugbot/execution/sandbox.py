@@ -40,7 +40,7 @@ def run_in_sandbox(
         "--cpus", "2",
         "--pids-limit", "256",
         "--cap-drop", "ALL",
-        "--user", f"{os.getuid()}:{os.getgid()}",
+        "--user", f"{os.getuid()}:{os.getgid()}" if os.name == "posix" else "65534:65534",
         "--security-opt", "no-new-privileges",
         "--read-only",
         "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",
@@ -58,7 +58,7 @@ def run_in_sandbox(
         result = subprocess.run(
             docker_command,
             capture_output=True,
-            text=True,
+            text=True, encoding='utf-8', errors='replace',
             timeout=timeout,
             check=False,
         )
@@ -74,8 +74,8 @@ def run_in_sandbox(
         return TestResult(
             command=tuple(command),
             return_code=124,
-            stdout=exc.stdout or "",
-            stderr=exc.stderr or "",
+            stdout=exc.stdout.decode("utf8", "replace") if isinstance(exc.stdout, bytes) else exc.stdout or "",
+            stderr=exc.stderr.decode("utf8", "replace") if isinstance(exc.stderr, bytes) else exc.stderr or "",
             duration_s=time.monotonic() - start,
             timed_out=True,
         )

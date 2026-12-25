@@ -27,6 +27,8 @@ class GeminiProvider(NvidiaProvider):
         try:
             return self._native_complete(prompt, attempt)
         except ModelError:
+            if self._settings.tool_repair:
+                raise
             fallback = self._nvidia_fallback()
             if fallback is None:
                 raise

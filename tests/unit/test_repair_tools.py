@@ -1,0 +1,126 @@
+import json
+import time
+
+import pytest
+
+from bugbot.agents.repair_tools import RepairTools, decode, visible
+from bugbot.core.config import Settings
+from bugbot.core.errors import BugBotError, ModelError, PatchError
+from bugbot.core.orchestrator import Orchestrator
+from bugbot.execution.test_runner import TestResult
+
+
+def edit(text, name="module.py", **kwargs):
+    return dict(tool="edit", reason="exercise the observed failure",
+                edits=[dict(path=name, start=1, end=1, text=text)], **kwargs)
+
+
+def read(name="module.py"):
+    return {"tool": "read", "path": name}
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "module.py").write_bytes(b"answer = 0\r\n")
+    (root / "checks.py").write_text("assert answer == 2\n")
+    fake = tmp_path / "calls"
+    settings = Settings("fake", "fake", "", "https://example.org", 3, 5, 20,
+                        tmp_path, "INFO", fake_response_file=str(fake), tool_repair=True)
+    monkeypatch.setattr("bugbot.core.orchestrator.clone_repository", lambda *a, **kw: root)
+    def invoke(calls, verify, failure="FAILED exact regression"):
+        fake.write_text("\n---BUGBOT---\n".join(
+            c if isinstance(c, str) else json.dumps(c) for c in calls))
+        monkeypatch.setattr("bugbot.agents.agents.run_in_sandbox",
+                            lambda *a: TestResult((), 1, failure, "", 0, False))
+        monkeypatch.setattr("bugbot.core.orchestrator.run_in_sandbox", verify)
+        runner = Orchestrator(settings)
+        assert runner.gateway.retries == 0 and runner.gateway.budget.max_cost_usd == 2
+        return runner.run("https://github.com/example/app", "wrong result", "original",
+                          "local", expected_failure="FAILED", test_files=["checks.py"])
+    return root, settings, invoke
+
+
+def test_tool_loop_recovers_and_verifies(setup):
+    root, _, invoke = setup
+    tested = []
+    def verify(image, command, repo, timeout):
+        assert command == ["sh", "-c", "original"] and 0 < timeout <= 300
+        tested.append((repo / "module.py").read_bytes())
+        return TestResult((), int(len(tested) == 1), "failure signal", "", 0, False)
+    record = invoke(["__EMPTY__", "{", {"tool":"search", "query":"answer"}, read(),
+                     edit("answer = ("), edit("answer = 1"), edit("answer = 1"),
+                     edit("answer = 2", test=False), {"tool":"test"}], verify)
+    assert record["status"] == "completed"
+    assert tested == [b"answer = 1\r\n", b"answer = 2\r\n"]
+    assert record["tools"][6]["rejected"]
+    assert record["tools"][-1]["passed"]
+    assert (root / "checks.py").read_text() == "assert answer == 2\n"
+
+
+def test_rejects_infrastructure_failure(setup):
+    with pytest.raises(BugBotError, match="inconclusive"):
+        setup[2]([], None, "docker unavailable")
+
+
+def test_stops_on_timeout_and_restores(setup):
+    root, _, invoke = setup
+    def timeout(*args, **kwargs):
+        return TestResult((), 124, "", "", 1, True)
+    with pytest.raises(BugBotError, match="timed out"):
+        invoke([read(), edit("answer = 1")], timeout)
+    assert (root / "module.py").read_bytes() == b"answer = 0\r\n"
+
+
+def test_provider_unavailable_no_retry(setup):
+    with pytest.raises(ModelError, match="timed out"):
+        setup[2](["__TIMEOUT__", read(), edit("answer = 1")], None)
+
+
+def test_invalid_calls_bounded(setup):
+    with pytest.raises(BugBotError, match="call limit"):
+        setup[2]([{"tool":"shell","cmd":"exit"}], None)
+
+
+def test_safety_and_ranges(setup):
+    root, cfg, _ = setup
+    files = {p.name:p.read_text() for p in root.iterdir()}
+    tools = RepairTools(root, files, ["checks.py"], "", "", files, cfg, [], time.monotonic()+5)
+    assert "module.py:1" in tools.search({"query":"answer"})
+    assert not visible(root, "credentials.py")
+    with pytest.raises(PatchError, match="Read"):
+        tools.stage(edit("x = 1"))
+    with pytest.raises(PatchError, match="Closest"):
+        tools.read(read("../module.py"))
+    tools.read(read("checks.py"))
+    with pytest.raises(PatchError, match="read-only"):
+        tools.stage(edit("x = 1", "checks.py"))
+    tools.read(read())
+    proposal = edit("x = 1")
+    proposal["edits"] *= 2
+    with pytest.raises(PatchError, match="Overlapping"):
+        tools.stage(proposal)
+    tools.deadline = 0
+    with pytest.raises(BugBotError, match="time limit"):
+        tools.propose(None)
+
+
+@pytest.mark.parametrize("raw", ["[]", "null", '{"tool":[]}', '[] trailing', None])
+def test_bad_call(raw):
+    with pytest.raises(PatchError):
+        decode(raw)
+
+
+def test_no_identical_read_loop(setup):
+    with pytest.raises(BugBotError, match="Repeated identical"):
+        setup[2]([read()], None)
+
+
+def test_budget_refuses_before_provider_call():
+    from bugbot.models.gateway import ModelGateway
+    from bugbot.models.budget import Budget
+    gateway = ModelGateway(None, retries=0, budget=Budget(0.00001, "unknown", 1))
+    with pytest.raises(ModelError, match="Budget exceeded"):
+        gateway.complete("hello", timeout_s=10)
+    assert gateway.requests == 0
