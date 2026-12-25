@@ -169,7 +169,7 @@ class Orchestrator:
 
             last_error = "All patch attempts failed."
             latest_failure = baseline_tail
-            edit_format = "blocks"
+            edit_format = "json"
             failed_edit_sets: dict[str, RejectedPatch] = {}
             failed_diffs: dict[str, RejectedPatch] = {}
             rejected: RejectedPatch | None = None

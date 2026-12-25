@@ -58,6 +58,7 @@ def test_duplicate_triggers_evidence_based_strategy_with_bounded_calls(tmp_path,
                 data = DIAGNOSIS
             elif index in (2, 3):
                 assert "rejected patch diff" not in prompt
+                assert "Return only one valid JSON object" in prompt
                 candidate = WRONG if index == 2 else {
                     "path": "calc.py", "old": "def add(a, b):\n    return a - b",
                     "new": "def add(a, b):\n    return a * b",
