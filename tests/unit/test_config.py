@@ -19,7 +19,7 @@ class SettingsTests(unittest.TestCase):
         with patch.dict("os.environ", self.valid_env(), clear=True):
             settings = Settings.from_env(env_file="/nonexistent/bugbot-test.env")
         self.assertEqual(settings.provider, "nvidia")
-        self.assertEqual(settings.max_attempts, 3)
+        self.assertEqual(settings.max_attempts, 6)
         self.assertEqual(settings.max_cost_usd, 2.0)
 
     def test_rejects_missing_api_key(self):
