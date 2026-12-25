@@ -44,11 +44,11 @@ def _windows(content: str, words: set[str], budget: int,
         score = 100 * (i in anchors) + 6 * len(tokens & symbols)
         score += len({token.lower() for token in tokens} & words)
         if score:
-            matches.append((-score, i))
-    ranked = sorted(matches) or [(0, 0)]
+            matches.append((i not in anchors, -score, i))
+    ranked = sorted(matches) or [(True, 0, 0)]
     used = 0
     excerpts = []
-    for _, i in ranked:
+    for _, _, i in ranked:
         if any(lo <= i < hi for lo, hi, _ in excerpts):
             continue
         lo, hi = max(0, i - 8), min(len(lines), i + 13)

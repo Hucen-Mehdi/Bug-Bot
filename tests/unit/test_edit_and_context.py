@@ -57,3 +57,15 @@ def test_edit_preserves_crlf_and_rejects_entire_set_if_invalid(tmp_path):
     assert path.read_bytes() == b"def f():\r\n\treturn 1\r\n"
     assert apply_edits(tmp_path, edits) == ["app.py"]
     assert path.read_bytes() == b"def f():\r\n\treturn 2\r\n"
+
+
+def test_traceback_anchors_precede_keyword_heavy_windows():
+    from bugbot.repository.context import _windows
+
+    symbols = {f"related_{i}" for i in range(30)}
+    decoy = " ".join(sorted(symbols))
+    lines = [decoy if i % 25 == 0 else "filler" for i in range(300)]
+    lines[288] = "raise ExactFailure()"
+    output = _windows("\n".join(lines), set(), 400, symbols, {288})
+    assert "raise ExactFailure()" in output
+    assert len(output) <= 400
