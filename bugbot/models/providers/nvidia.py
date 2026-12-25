@@ -1,6 +1,7 @@
 """NVIDIA OpenAI-compatible chat completion adapter."""
 
 import json
+import time
 
 import requests
 
@@ -11,6 +12,7 @@ from bugbot.models.gateway import ModelResponse
 
 class NvidiaProvider:
     def __init__(self, settings: Settings):
+        self._settings = settings
         self._model = settings.model
         self._api_key = settings.api_key
         self._endpoint = f"{settings.base_url}/chat/completions"
@@ -31,7 +33,10 @@ class NvidiaProvider:
                 stream=True,
             )
             response.raise_for_status()
-            data = self._read_stream(response)
+            # requests timeout is per-read: a slow-drip stream never
+            # trips it (bench run 12 ran 10m44s at a 60s timeout).
+            # Enforce a total deadline for the whole call instead.
+            data = self._read_stream(response, deadline_s=self._timeout)
         except requests.Timeout as exc:
             raise ModelError("Model request timed out.") from exc
         except requests.HTTPError as exc:
@@ -102,14 +107,19 @@ class NvidiaProvider:
         return payload
 
     @staticmethod
-    def _read_stream(response):
+    def _read_stream(response, deadline_s=None):
         """Assemble an SSE stream into the non-streaming response shape."""
         content_parts = []
         finish_reason = None
         usage = {}
         model = None
         saw_chunk = False
+        started = time.monotonic()
         for line in response.iter_lines(decode_unicode=True):
+            if deadline_s is not None and time.monotonic() - started > deadline_s:
+                response.close()
+                raise requests.Timeout(
+                    f"Model stream exceeded total deadline of {deadline_s}s.")
             if not line or not line.startswith("data:"):
                 continue
             payload = line[5:].strip()

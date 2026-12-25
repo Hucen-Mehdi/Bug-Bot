@@ -26,7 +26,7 @@ class Settings:
     log_level: str
     model_max_tokens: int = 16000
     model_retries: int = 2
-    prompt_budget_chars: int = 48000
+    prompt_budget_chars: int = 24000
     fake_response_file: str = ""
 
     @classmethod
@@ -38,16 +38,17 @@ class Settings:
         try:
             settings = cls(
                 provider=os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower(),
-                model=os.getenv("NVIDIA_MODEL", "").strip(),
-                api_key=os.getenv("NVIDIA_API_KEY", "").strip(),
-                base_url=os.getenv(
-                    "NVIDIA_BASE_URL",
-                    "https://integrate.api.nvidia.com/v1",
-                ).rstrip("/"),
+                model=(os.getenv("GEMINI_MODEL", "gemini-helium").strip()
+                       if os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower() == "gemini"
+                       else os.getenv("NVIDIA_MODEL", "").strip()),
+                api_key=(os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")) if os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower() == "gemini" else os.getenv("NVIDIA_API_KEY", "").strip(),
+                base_url=(os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
+                          if os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower() == "gemini"
+                          else os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")).rstrip("/"),
                 max_attempts=int(os.getenv("BUGBOT_MAX_ATTEMPTS", "3")),
             model_max_tokens=int(os.getenv("BUGBOT_MODEL_MAX_TOKENS", "16000")),
             model_retries=int(os.getenv("BUGBOT_MODEL_RETRIES", "2")),
-            prompt_budget_chars=int(os.getenv("BUGBOT_PROMPT_BUDGET_CHARS", "48000")),
+            prompt_budget_chars=int(os.getenv("BUGBOT_PROMPT_BUDGET_CHARS", "24000")),
             fake_response_file=os.getenv("BUGBOT_FAKE_RESPONSE_FILE", ""),
                 max_cost_usd=float(os.getenv("BUGBOT_MAX_COST_USD", "2.00")),
                 request_timeout_s=int(os.getenv("BUGBOT_REQUEST_TIMEOUT", "300")),
@@ -68,7 +69,7 @@ class Settings:
         return settings
 
     def validate(self) -> None:
-        if self.provider not in {"nvidia", "fake"}:
+        if self.provider not in {"nvidia", "gemini", "fake"}:
             raise ConfigurationError(
                 f"Unsupported model provider: {self.provider}"
             )
@@ -76,6 +77,8 @@ class Settings:
             raise ConfigurationError("NVIDIA_MODEL is missing.")
         if self.provider == "nvidia" and not self.api_key:
             raise ConfigurationError("NVIDIA_API_KEY is missing.")
+        if self.provider == "gemini" and not self.api_key:
+            raise ConfigurationError("GEMINI_API_KEY is missing.")
         if not self.base_url.startswith("https://"):
             raise ConfigurationError("Model API base URL must use HTTPS.")
         if not 1 <= self.max_attempts <= 10:

@@ -31,3 +31,13 @@ class ContextTests(unittest.TestCase):
         ev = select_evidence(files, "add is wrong in calc", budget_chars=10000)
         self.assertIn("calc.py", ev)
         self.assertLessEqual(sum(len(v) for v in ev.values()), 10000)
+
+class EvidenceBudgetTests(unittest.TestCase):
+    def test_default_budget_is_24000_and_per_file_capped(self):
+        # Offline dev-set measure (2026-12-25): 24k budget / 3k per file
+        # gave file recall 33/34 vs 31/34 at 48k/12k, half the prompt.
+        files = {f"mod{i}.py": ("def f%d():\n    return %d\n" % (i, i)) * 400
+                 for i in range(30)}
+        ev = select_evidence(files, "f3 is wrong")
+        self.assertLessEqual(sum(len(v) for v in ev.values()), 24000)
+        self.assertTrue(all(len(v) <= 3000 for v in ev.values()))

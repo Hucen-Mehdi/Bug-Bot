@@ -206,3 +206,23 @@ class BudgetTests(unittest.TestCase):
         from bugbot.models.budget import Budget
         b = Budget(2.0, "fake", 16000)
         self.assertEqual(b.charge(1.0, 100, 100), 0.0)
+
+class StreamDeadlineTests(unittest.TestCase):
+    def test_slow_drip_stream_hits_total_deadline(self):
+        import time as _time
+        import requests as _requests
+        from bugbot.models.providers.nvidia import NvidiaProvider
+
+        class SlowResponse:
+            closed = False
+            def close(self):
+                self.closed = True
+            def iter_lines(self, decode_unicode=True):
+                for _ in range(100):
+                    _time.sleep(0.05)
+                    yield 'data: {"choices":[{"delta":{"content":"x"}}]}'
+
+        resp = SlowResponse()
+        with self.assertRaises(_requests.Timeout):
+            NvidiaProvider._read_stream(resp, deadline_s=0.12)
+        self.assertTrue(resp.closed)

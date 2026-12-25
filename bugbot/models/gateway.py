@@ -115,6 +115,9 @@ def create_gateway(settings: Settings) -> ModelGateway:
     if settings.provider == "fake":
         from bugbot.models.providers.fake import FakeProvider
         return ModelGateway(FakeProvider(settings), retries=settings.model_retries, budget=Budget(settings.max_cost_usd, "fake", settings.model_max_tokens))
+    if settings.provider == "gemini":
+        from bugbot.models.providers.gemini import GeminiProvider
+        return ModelGateway(GeminiProvider(settings), retries=settings.model_retries, budget=Budget(settings.max_cost_usd, settings.model, settings.model_max_tokens))
     if settings.provider == "nvidia":
         from bugbot.models.providers.nvidia import NvidiaProvider
         return ModelGateway(NvidiaProvider(settings), retries=settings.model_retries, budget=Budget(settings.max_cost_usd, settings.model, settings.model_max_tokens))

@@ -61,7 +61,7 @@ def _windows(content: str, words: set[str], budget: int, context: int = 40) -> s
 
 
 def select_evidence(files: dict[str, str], description: str,
-                    budget_chars: int = 48000, per_file_chars: int = 12000,
+                    budget_chars: int = 24000, per_file_chars: int = 3000,
                     max_files: int = 15, failure_output: str = "") -> dict[str, str]:
     words = _keywords(description) | _keywords(failure_output)
     tb_paths = _traceback_paths(failure_output)
