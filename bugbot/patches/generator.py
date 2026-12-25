@@ -36,9 +36,13 @@ Requirements:
   indentation, and must occur exactly once in that file.
 - No explanations, no unified diff. Do not modify unrelated files.
 """
-    response = gateway.complete(prompt)
-    content = response.content.strip()
-    try:
-        return parse_edits(content)
-    except PatchError as exc:
-        raise ModelError(f"Model returned invalid edits: {exc}") from exc
+    last = None
+    for attempt in range(3):
+        response = gateway.complete(prompt if attempt == 0 else
+            prompt + f"\nYour previous reply could not be parsed ({last}). "
+            "Reply with ONLY the FILE:/SEARCH/REPLACE blocks, nothing else.")
+        try:
+            return parse_edits(response.content.strip())
+        except PatchError as exc:
+            last = exc
+    raise ModelError(f"Model returned invalid edits: {last}")

@@ -38,7 +38,30 @@ def _is_test_path(rel: Path) -> bool:
     )
 
 
-def parse_edits(content: str) -> list[dict]:
+
+def _loose_blocks(text):
+    """Accept marker variants models actually emit (Helium bench 2026-12-26:
+    parse/cachetools died on format, not fix quality)."""
+    edits = []
+    # FILE: path + fenced old/new pair, or Old:/New: labels with fences
+    for m in re.finditer(
+        r"(?ms)(?:FILE:\s*|File:\s*|`)([\w./-]+\.\w+)`?\s*\n"
+        r"(?:```\w*\n(.*?)\n```|(?:Old|Search|Before):?\s*\n```\w*\n(.*?)\n```)"
+        r"\s*(?:```\w*\n(.*?)\n```|(?:New|Replace|After):?\s*\n```\w*\n(.*?)\n```)",
+        text):
+        path = m.group(1)
+        old = m.group(2) if m.group(2) is not None else m.group(3)
+        new = m.group(4) if m.group(4) is not None else m.group(5)
+        if old:
+            edits.append({"path": path, "old": old, "new": new or ""})
+    if edits:
+        return edits
+    # SEARCH/REPLACE markers without FILE line handled by caller w/ diagnosis path
+    for m in re.finditer(r"(?ms)<<<<<<<+\s*SEARCH\s*\n(.*?)\n=======+\s*\n(.*?)\n>>>>>>>+\s*REPLACE", text):
+        edits.append({"path": "", "old": m.group(1), "new": m.group(2)})
+    return edits
+
+def parse_edits(content: str, default_path: str = "") -> list[dict]:
     """Tolerant edit parsing: models wrap JSON in fences/prose and
     use variant key names (bench runs 3-4, py-parse)."""
     text = (content or "").strip()
@@ -47,6 +70,12 @@ def parse_edits(content: str) -> list[dict]:
         text, flags=re.S)
     if blocks:
         return [{"path": a, "old": b, "new": c} for a, b, c in blocks]
+    loose = _loose_blocks(text)
+    if loose:
+        for e in loose:
+            e["path"] = e["path"] or default_path
+        if all(e["path"] for e in loose):
+            return loose
     # Unified-diff fallback: convert hunks to search/replace.
     diff_edits = []
     for m in re.finditer(r"(?m)^\+\+\+ b/(\S+)\n((?:@@[^\n]*\n(?:[ +\-][^\n]*\n?)+)+)", text):
@@ -78,6 +107,14 @@ def parse_edits(content: str) -> list[dict]:
                 continue
         if data is not None:
             break
+    if data is None:
+        for candidate in (text, text[text.find("{"):text.rfind("}") + 1],
+                          text[text.find("["):text.rfind("]") + 1]):
+            try:
+                data = ast.literal_eval(candidate)
+                break
+            except (ValueError, SyntaxError):
+                continue
     if data is None:
         raise PatchError("Edits are not valid JSON.")
     if isinstance(data, dict):
