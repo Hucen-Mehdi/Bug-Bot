@@ -1,7 +1,8 @@
 """GitHub repository cloning and workspace management."""
 
+import os
 import re
-import os,re,subprocess
+import subprocess
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -15,6 +16,7 @@ def clone_repository(
     parent_commit: str | None = None,
     fix_commit: str | None = None,
     test_files: list[str] | None = None,
+    snapshot_cache: Path | None = None,
 ) -> Path:
     parsed = urlparse(repo_url)
     if os.getenv("BUGBOT_MODEL_PROVIDER")=="fake" and Path(repo_url).is_dir():
@@ -41,6 +43,7 @@ def clone_repository(
     root = Path(workspace_root).expanduser().resolve()
     destination = root / name
 
+    stage = "preparing the workspace"
     try:
         root.mkdir(parents=True, exist_ok=True)
 
@@ -49,31 +52,80 @@ def clone_repository(
                 f"Destination already exists: {destination}"
             )
 
+        stage = "cloning"
         clone_cmd = ["git", "clone", "-q", "-c", "core.autocrlf=false"]
-        if parent_commit:
-            # Partial clone: history without blobs until checkout needs them.
-            clone_cmd += ["--filter=blob:none"]
+        if snapshot_cache is not None:
+            if not parent_commit or not fix_commit or not snapshot_cache.is_dir():
+                raise RepositoryError("Cached checkout requires both pinned revisions and a snapshot directory.")
+            objects = (snapshot_cache.resolve() / "objects")
+            if not objects.is_dir() or "\n" in objects.as_posix():
+                raise RepositoryError("Invalid cached Git object directory.")
+            subprocess.run(
+                ["git", "init", "-q", "--", str(destination)],
+                check=True, capture_output=True, timeout=timeout,
+            )
+            alternates = destination / ".git" / "objects" / "info" / "alternates"
+            alternates.write_bytes((objects.as_posix() + "\n").encode("utf-8"))
+            subprocess.run(
+                ["git", "-C", str(destination), "config", "core.autocrlf", "false"],
+                check=True, capture_output=True, timeout=timeout,
+            )
+        elif parent_commit:
+            clone_cmd += ["--filter=blob:none", "--no-checkout"]
+            source = repo_url
         else:
             clone_cmd += ["--depth", "1"]
-        clone_cmd += ["--", repo_url, str(destination)]
-        subprocess.run(clone_cmd, check=True, capture_output=True,
-                       text=True, timeout=max(timeout, 600))
+            source = repo_url
+        if snapshot_cache is None:
+            clone_cmd += ["--", source, str(destination)]
+            subprocess.run(clone_cmd, check=True, capture_output=True, timeout=max(timeout, 600))
         if parent_commit:
-            # Benchmark snapshot: parent code + the fix commit's tests.
-            # The model never sees the fix itself.
-            for cmd in (["git", "checkout", "-q", parent_commit],
-                        ["git", "checkout", "-q", fix_commit, "--",
-                         *(test_files or [])],
-                        ["git", "reset", "-q"]):
-                if cmd[-1] == "--":
-                    continue
-                subprocess.run(cmd, cwd=destination, check=True,
-                               capture_output=True, text=True, timeout=120)
+            def git(*args):
+                return subprocess.run(
+                    ["git", *args], cwd=destination, check=True, capture_output=True, timeout=120,
+                ).stdout
+
+            stage = "validating pinned revisions"
+            if not re.fullmatch(r"[0-9a-f]{7,40}\^?", parent_commit):
+                raise RepositoryError("Invalid pinned parent revision.")
+            if fix_commit and not re.fullmatch(r"[0-9a-f]{7,40}", fix_commit):
+                raise RepositoryError("Invalid pinned fix revision.")
+            if fix_commit:
+                fix = git("rev-parse", "--verify", fix_commit + "^{commit}").decode().strip()
+                headers = git("cat-file", "commit", fix).split(b"\n\n", 1)[0]
+                first_parent = next((line[7:].decode("ascii") for line in headers.splitlines()
+                                     if line.startswith(b"parent ")), "")
+                if parent_commit.endswith("^") and fix.startswith(parent_commit[:-1]):
+                    parent_commit = first_parent
+                parent = git("rev-parse", "--verify", parent_commit + "^{commit}").decode().strip()
+                if not first_parent or first_parent != parent:
+                    raise RepositoryError("Pinned revisions do not match a fix and its first parent.")
+            else:
+                parent = git("rev-parse", "--verify", parent_commit + "^{commit}").decode().strip()
+            stage = "checking out the parent"
+            git("checkout", "-q", "--detach", parent)
+            stage = "overlaying pinned test files"
+            if test_files and not fix_commit:
+                raise RepositoryError("Test overlay requires a pinned fix revision.")
+            for path in test_files or ():
+                rel = Path(path)
+                if (rel.is_absolute() or "\\" in path or ":" in path or ".." in rel.parts
+                        or ".git" in {part.lower() for part in rel.parts}):
+                    raise RepositoryError("Invalid pinned test path.")
+                target = destination / rel
+                if (destination not in target.resolve().parents
+                        or any(p.is_symlink() for p in (target, *target.parents)
+                               if destination in p.parents)):
+                    raise RepositoryError("Pinned test path crosses a symbolic link.")
+                data = git("show", f"{fix}:{path}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+
     except RepositoryError:
         raise
     except subprocess.TimeoutExpired as exc:
-        raise RepositoryError("Repository clone timed out.") from exc
+        raise RepositoryError(f"Repository operation timed out while {stage}.") from exc
     except (OSError, subprocess.CalledProcessError) as exc:
-        raise RepositoryError("Repository clone failed.") from exc
+        raise RepositoryError(f"Repository operation failed while {stage}.") from exc
 
     return destination

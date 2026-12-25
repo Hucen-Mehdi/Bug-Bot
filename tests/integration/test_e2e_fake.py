@@ -48,7 +48,11 @@ def test_fake_provider_fixes_add(tmp_path):
 def test_prepare_uses_disposable_source_and_keeps_installed_dependencies(tmp_path):
     from uuid import uuid4
 
-    from bugbot.execution.sandbox import prepare_image, remove_prepared_image, run_in_sandbox
+    from bugbot.execution.sandbox import (
+        prepare_image,
+        remove_prepared_image,
+        run_in_sandbox,
+    )
 
     if not shutil.which("docker"):
         pytest.skip("Docker CLI is not installed")

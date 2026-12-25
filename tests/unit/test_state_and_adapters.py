@@ -1,7 +1,10 @@
-import tempfile, unittest
+import tempfile
+import unittest
 from pathlib import Path
+
 from bugbot.repository.adapters import detect_adapter, image_tag
 from bugbot.storage.state import RunStateStore
+
 
 class StateTests(unittest.TestCase):
     def test_snapshot_and_events_survive(self):

@@ -44,11 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_cmd = sub.add_parser("inspect", help="list the source files Bug-Bot would consider in a local checkout")
     inspect_cmd.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
 
-    smoke = sub.add_parser("smoke", help="one small live model call: streaming, usage, cost")
+    sub.add_parser("smoke", help="one small live model call: streaming, usage, cost")
     bench = sub.add_parser("bench", help="run the benchmark and report solve rate/cost/time")
     bench.add_argument("--split", default="dev", choices=["dev", "holdout", "all"])
     bench.add_argument("--results", help="New results JSONL path, or existing path with --resume")
     bench.add_argument("--resume", action="store_true")
+    bench.add_argument("--snapshot-root", type=Path, help="Use locally cached, pinned Git objects")
     bench.add_argument("--tasks", default="",
                        help="comma-separated task ids to run, in order")
     bench.add_argument("--limit", type=int, default=0,
@@ -155,7 +156,8 @@ def main(argv=None) -> int:
             }
             print(f"Results file: {results}")
             summary = run_bench(lambda: Orchestrator(settings), tasks, results,
-                                resume=args.resume, settings_metadata=metadata)
+                                resume=args.resume, settings_metadata=metadata,
+                                snapshot_root=args.snapshot_root)
             print(json.dumps(summary, indent=2))
             if os.getenv("GITHUB_ACTIONS") == "true":
                 print("::notice title=Bug-Bot bench::"

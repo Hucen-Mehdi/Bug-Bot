@@ -1,5 +1,6 @@
 import unittest
-from bugbot.agents.agents import Reviewer, TOOL_ALLOWLIST
+
+from bugbot.agents.agents import TOOL_ALLOWLIST, Reviewer
 from bugbot.diagnosis.analyzer import Diagnosis
 
 DIAG = Diagnosis("cause", ["calc.py"], "why", "fix")

@@ -7,7 +7,6 @@ from unittest.mock import patch
 from bugbot.core.config import Settings
 from bugbot.core.errors import ConfigurationError
 
-
 HOME_ENV = {key: os.environ[key] for key in ("HOME", "USERPROFILE") if key in os.environ}
 
 

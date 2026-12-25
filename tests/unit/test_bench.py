@@ -1,6 +1,10 @@
-import json, tempfile, unittest
+import json
+import tempfile
+import unittest
 from pathlib import Path
+
 from bugbot.bench import load_tasks, run_bench, summarise
+
 
 class BenchTests(unittest.TestCase):
     def test_summary_numbers(self):

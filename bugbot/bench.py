@@ -80,7 +80,8 @@ def benchmark_description(task: dict) -> str:
 
 
 def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path,
-              *, resume: bool = False, settings_metadata: dict | None = None) -> dict:
+              *, resume: bool = False, settings_metadata: dict | None = None,
+              snapshot_root: Path | None = None) -> dict:
     """Append fresh results, or explicitly resume an identical run."""
     results_path = Path(results_path)
     results_path.parent.mkdir(parents=True, exist_ok=True)
@@ -89,6 +90,7 @@ def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path,
         "description_protocol": "pre_fix_description_or_test_paths",
         "task_ids": [task["id"] for task in tasks],
         "settings": settings_metadata or {},
+        "uses_snapshot_cache": snapshot_root is not None,
     }
     rows = []
     done = set()
@@ -115,6 +117,13 @@ def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path,
                "tokens": 0, "seconds": 0.0, "run_metadata": run_metadata}
         orchestrator = orchestrator_factory()
         try:
+            options = {}
+            if snapshot_root is not None:
+                root = Path(snapshot_root).resolve()
+                cached = (root / task["id"]).resolve()
+                if cached.parent != root or not cached.is_dir():
+                    raise ValueError("Pinned task cache directory is missing or invalid.")
+                options["snapshot_cache"] = cached
             record = orchestrator.run(
                 task["repo"], benchmark_description(task),
                 task["test"], task.get("image", "python:3.12-slim"),
@@ -122,7 +131,7 @@ def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path,
                 setup_command=task.get("setup"),
                 parent_commit=task.get("parent_commit"),
                 fix_commit=task.get("fix_commit"),
-                test_files=task.get("test_files"))
+                test_files=task.get("test_files"), **options)
             row["solved"] = record.get("status") == "completed"
             usage = record.get("model_usage", {})
             row["cost_usd"] = usage.get("cost_usd") or 0.0

@@ -144,6 +144,7 @@ if __name__ == "__main__":
 class RetryAndLogTests(unittest.TestCase):
     def _gateway(self, parts):
         import tempfile
+
         from bugbot.models.providers.fake import FakeProvider
         f = tempfile.NamedTemporaryFile("w", delete=False)
         f.write("\n---BUGBOT---\n".join(parts)); f.close()

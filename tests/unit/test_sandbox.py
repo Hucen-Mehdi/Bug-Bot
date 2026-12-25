@@ -1,8 +1,9 @@
-import pytest
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+
+import pytest
 
 from bugbot.core.errors import SandboxError
 from bugbot.core.orchestrator import normalize_test_command

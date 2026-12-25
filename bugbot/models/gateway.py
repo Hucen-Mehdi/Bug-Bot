@@ -1,10 +1,9 @@
 """Provider-independent interface for language models."""
 
-from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
-
 import inspect
 import time
+from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
 
 from bugbot.core.config import Settings
 from bugbot.core.errors import ModelError

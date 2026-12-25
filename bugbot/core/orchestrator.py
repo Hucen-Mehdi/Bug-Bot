@@ -1,20 +1,22 @@
 """Main autonomous bug-fixing workflow."""
 
-import json
 import subprocess
 import time
 from uuid import uuid4
 
-from bugbot.core.errors import BugBotError
-from bugbot.core.state import RunLifecycle, RunState
 from bugbot.agents.agents import Fixer, Planner, Reproducer, Reviewer
-from bugbot.execution.sandbox import prepare_image, remove_prepared_image, run_in_sandbox
+from bugbot.core.errors import BugBotError, PatchError
+from bugbot.core.state import RunLifecycle, RunState
+from bugbot.execution.sandbox import (
+    prepare_image,
+    remove_prepared_image,
+    run_in_sandbox,
+)
+from bugbot.github.pull_requests import publish_pull_request
 from bugbot.models.gateway import create_gateway
 from bugbot.patches.edit import apply_edits
-from bugbot.core.errors import PatchError
-from bugbot.repository.inspector import inspect_repository
 from bugbot.repository.context import select_evidence
-from bugbot.github.pull_requests import publish_pull_request
+from bugbot.repository.inspector import inspect_repository
 from bugbot.repository.language import detect_languages
 from bugbot.repository.manager import clone_repository
 from bugbot.storage.run_store import RunStore
@@ -34,7 +36,7 @@ class Orchestrator:
         self.gateway = create_gateway(settings)
         self.store = RunStore(settings.workspace_root / "history")
 
-    def run(self, repo_url, description, test_command, image, expected_failure=None, publish_pr=False, pr_base="main", setup_command=None, parent_commit=None, fix_commit=None, test_files=None):
+    def run(self, repo_url, description, test_command, image, expected_failure=None, publish_pr=False, pr_base="main", setup_command=None, parent_commit=None, fix_commit=None, test_files=None, snapshot_cache=None):
         test_command = normalize_test_command(test_command)
         self.gateway.reset_usage()
         lifecycle = RunLifecycle()
@@ -94,7 +96,8 @@ class Orchestrator:
                 raise BugBotError("An expected_failure marker is required to verify reproduction.")
             repository = clone_repository(
                 repo_url, run_workspace, parent_commit=parent_commit,
-                fix_commit=fix_commit, test_files=test_files)
+                fix_commit=fix_commit, test_files=test_files,
+                snapshot_cache=snapshot_cache)
             mark_phase("clone_s")
             if setup_command:
                 # PREPARE phase: deps installed with network on, no

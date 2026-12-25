@@ -1,7 +1,6 @@
 """Offline evidence audit on the 34 validated dev tasks, using cached Git objects."""
 import io
 import json
-import re
 import subprocess
 import sys
 import tarfile
@@ -10,7 +9,11 @@ import time
 from pathlib import Path, PurePosixPath
 
 from bugbot.repository.context import select_evidence
-from bugbot.repository.inspector import IGNORED_DIRS, ALLOWED_EXTENSIONS, inspect_repository
+from bugbot.repository.inspector import (
+    ALLOWED_EXTENSIONS,
+    IGNORED_DIRS,
+    inspect_repository,
+)
 
 MODES = ((48000, 12000), (24000, 3000), (36000, 3000))
 

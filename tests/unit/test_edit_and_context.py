@@ -1,8 +1,11 @@
-import tempfile, unittest
+import tempfile
+import unittest
 from pathlib import Path
+
 from bugbot.core.errors import PatchError
 from bugbot.patches.edit import apply_edits, parse_edits
 from bugbot.repository.context import select_evidence
+
 
 class EditTests(unittest.TestCase):
     def repo(self):
@@ -36,6 +39,7 @@ class ContextTests(unittest.TestCase):
 
 def test_edit_preserves_crlf_and_rejects_entire_set_if_invalid(tmp_path):
     import pytest
+
     from bugbot.core.errors import PatchError
     from bugbot.patches.edit import apply_edits, parse_edits
 
