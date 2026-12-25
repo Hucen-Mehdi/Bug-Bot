@@ -17,7 +17,7 @@ from bugbot.diagnosis.analyzer import Diagnosis, analyze_bug
 from bugbot.execution.sandbox import run_in_sandbox
 from bugbot.execution.test_runner import pytest_failure_nodes
 from bugbot.patches.edit import BLOCKED_PARTS
-from bugbot.patches.generator import generate_edits
+from bugbot.patches.generator import RejectedPatch, generate_edits
 
 TOOL_ALLOWLIST = {
     "planner": {"read_evidence"},
@@ -65,7 +65,8 @@ class Reproducer:
 
 class Fixer:
     def fix(self, gateway, description, diagnosis: Diagnosis, evidence,
-            feedback: str = "", *, edit_format: str = "blocks") -> list[dict]:
+            feedback: str = "", *, edit_format: str = "blocks",
+            rejected: RejectedPatch | None = None) -> list[dict]:
         return generate_edits(
             gateway, description,
             json.dumps({
@@ -74,7 +75,7 @@ class Fixer:
                 "explanation": diagnosis.explanation,
                 "proposed_fix": diagnosis.proposed_fix,
             }),
-            evidence, feedback=feedback, edit_format=edit_format,
+            evidence, feedback=feedback, edit_format=edit_format, rejected=rejected,
         )
 
 

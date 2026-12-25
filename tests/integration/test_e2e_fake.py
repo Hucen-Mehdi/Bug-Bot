@@ -48,7 +48,17 @@ def test_fake_provider_fixes_add(tmp_path, recovery):
         replies.append(wrong)
     elif recovery == "repeat":
         replies.extend([wrong, wrong])
-    replies.append(diff)
+    if recovery == "repeat":
+        distinct = json.loads(diff)
+        distinct["hypothesis"] = {
+            "cause": "The trial multiplication produces six for inputs two and three, so it violates the sum contract.",
+            "traceback_quote": "AssertionError: 6 != 5",
+            "source_path": "calc.py",
+            "source_quote": "return a - b",
+        }
+        replies.append(json.dumps(distinct))
+    else:
+        replies.append(diff)
     fake_file.write_text("\n---BUGBOT---\n".join(replies), encoding="utf-8")
     env = os.environ.copy()
     env.pop("NVIDIA_MODEL", None)

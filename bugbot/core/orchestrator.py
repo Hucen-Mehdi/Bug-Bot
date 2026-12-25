@@ -17,6 +17,7 @@ from bugbot.execution.sandbox import (
 from bugbot.github.pull_requests import publish_pull_request
 from bugbot.models.gateway import create_gateway
 from bugbot.patches.edit import EditFormatError, EditTargetError, apply_edits
+from bugbot.patches.generator import RejectedPatch
 from bugbot.repository.context import select_evidence, select_retry_evidence
 from bugbot.repository.inspector import inspect_repository
 from bugbot.repository.language import detect_languages
@@ -169,12 +170,14 @@ class Orchestrator:
             last_error = "All patch attempts failed."
             latest_failure = baseline_tail
             edit_format = "blocks"
-            failed_edit_sets: set[str] = set()
+            failed_edit_sets: dict[str, RejectedPatch] = {}
+            rejected: RejectedPatch | None = None
 
             def refresh_evidence(paths):
                 return select_retry_evidence(
                     candidates, description, self.settings.prompt_budget_chars,
-                    failure_output=latest_failure, attempted_paths=paths,
+                    failure_output=rejected.traceback if rejected else latest_failure,
+                    attempted_paths=paths,
                     diagnosis_paths=diagnosis.affected_files, test_paths=test_files or (),
                 )
 
@@ -191,12 +194,15 @@ class Orchestrator:
                 edits = []
                 try:
                     edits = Fixer().fix(self.gateway, description, diagnosis,
-                                        evidence, feedback=feedback, edit_format=edit_format)
+                                        evidence, feedback=feedback, edit_format=edit_format,
+                                        rejected=rejected)
                     review = Reviewer().review(edits, diagnosis)
                     if not review.accepted:
                         raise PatchError(f"Reviewer rejected edits: {review.reason}")
                     fingerprint = _edit_fingerprint(edits)
                     if fingerprint in failed_edit_sets:
+                        rejected = failed_edit_sets[fingerprint]
+                        latest_failure = rejected.traceback[-4000:]
                         raise RepeatedEditError(
                             "This exact edit set already failed verification. Use a different change "
                             "that addresses the current failing test output."
@@ -274,9 +280,17 @@ class Orchestrator:
                     self.store.save(record)
                     return {"run_id": run_id, **record}
 
-                failed_edit_sets.add(fingerprint)
+                post_fix_output = "\n".join((after_fix.stdout or "", after_fix.stderr or ""))
+                if attempt < self.settings.max_attempts:
+                    diff = subprocess.check_output(
+                        ["git", "diff", "--no-ext-diff", "--no-textconv", "--", *applied_patch],
+                        cwd=repository, timeout=10,
+                    ).decode("utf-8", errors="replace")
+                    failed_edit_sets[fingerprint] = RejectedPatch(
+                        diff, post_fix_output[-12000:], diagnosis.root_cause
+                    )
                 state_store.event("verification_rejected", {"attempt": attempt})
-                latest_failure = ((after_fix.stdout or "") + (after_fix.stderr or ""))[-4000:]
+                latest_failure = post_fix_output[-4000:]
                 last_error = (f"Original failing tests did not report explicit passes: {', '.join(sorted(missing))}"
                               if missing else verification.reason)
                 attempted = applied_patch
