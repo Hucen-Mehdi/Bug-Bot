@@ -111,17 +111,13 @@ class PlantedInstructionEditBlockTests(unittest.TestCase):
                 apply_edits(self._repo(), [
                     {"path": path, "old": old, "new": "x"}])
 
-    def test_existing_test_edit_blocked_unless_required(self):
+    def test_existing_test_edit_blocked(self):
         edit = {"path": "tests/test_calc.py",
                 "old": "assert add(1, 2) == 3",
                 "new": "assert add(1, 2) == -1"}
         with self.assertRaises(PatchError):
             apply_edits(self._repo(), [edit])
-        # Allowed only when the diagnosis explicitly requires that test.
-        root = self._repo()
-        changed = apply_edits(root, [edit],
-                              allowed_test_paths=["tests/test_calc.py"])
-        self.assertEqual(changed, ["tests/test_calc.py"])
+
 
 
 if __name__ == "__main__":

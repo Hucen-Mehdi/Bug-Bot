@@ -38,6 +38,8 @@ def load_tasks(manifest_path: Path, split: str = "dev") -> list[dict]:
 def select_tasks(tasks: list[dict], ids=None, limit=None, language=None):
     """Filter by explicit ids (order preserved), language, then limit."""
     if ids:
+        if len(set(ids)) != len(ids):
+            raise ValueError("Task IDs must be unique.")
         by_id = {t["id"]: t for t in tasks}
         missing = [i for i in ids if i not in by_id]
         if missing:
@@ -77,21 +79,40 @@ def benchmark_description(task: dict) -> str:
     return f"Investigate the failing tests in {paths}." if paths else "Investigate the failing test suite."
 
 
-def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path) -> dict:
-    """Run tasks, appending one JSON row each; skip already-done tasks."""
-    done = set()
-    if Path(results_path).exists():
-        for line in Path(results_path).read_text().splitlines():
-            if line.strip():
-                done.add(json.loads(line)["task_id"])
+def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path,
+              *, resume: bool = False, settings_metadata: dict | None = None) -> dict:
+    """Append fresh results, or explicitly resume an identical run."""
+    results_path = Path(results_path)
+    results_path.parent.mkdir(parents=True, exist_ok=True)
+    run_metadata = {
+        "schema": 2,
+        "description_protocol": "pre_fix_description_or_test_paths",
+        "task_ids": [task["id"] for task in tasks],
+        "settings": settings_metadata or {},
+    }
     rows = []
+    done = set()
+    if resume:
+        with results_path.open(encoding="utf-8") as source:
+            for line in source:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if (row.get("run_metadata") != run_metadata
+                        or row.get("task_id") not in run_metadata["task_ids"]
+                        or row["task_id"] in done):
+                    raise ValueError("Stored benchmark rows do not match this run.")
+                rows.append(row)
+                done.add(row["task_id"])
+    else:
+        results_path.touch(exist_ok=False)
     for task in tasks:
         if task["id"] in done:
             continue
         started = time.monotonic()
         row = {"task_id": task["id"], "language": task.get("language"),
                "solved": False, "reason": "", "cost_usd": 0.0,
-               "tokens": 0, "seconds": 0.0}
+               "tokens": 0, "seconds": 0.0, "run_metadata": run_metadata}
         orchestrator = orchestrator_factory()
         try:
             record = orchestrator.run(

@@ -44,9 +44,16 @@ class Reproducer:
     def reproduce(self, image, test_command, repository, expected_failure):
         baseline = run_in_sandbox(image, test_command, repository)
         output = (baseline.stdout or "") + (baseline.stderr or "")
-        # A failing gold test at the parent commit IS the reproduction;
-        # requiring an exact marker string only adds false negatives.
-        reproduced = (not baseline.passed and not baseline.timed_out)
+        infrastructure = any(marker in output for marker in (
+            "ModuleNotFoundError:", "command not found", "No module named",
+            "no tests ran", "no tests to run", "No tests found", "ERROR collecting",
+        ))
+        reproduced = (
+            baseline.return_code not in (0, 124, 125, 126, 127)
+            and not baseline.timed_out
+            and not infrastructure
+            and (not expected_failure or expected_failure in output)
+        )
         return baseline, reproduced
 
 

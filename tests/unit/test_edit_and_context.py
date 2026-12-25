@@ -31,3 +31,25 @@ class ContextTests(unittest.TestCase):
         ev = select_evidence(files, "add is wrong in calc", budget_chars=10000)
         self.assertIn("calc.py", ev)
         self.assertLessEqual(sum(len(v) for v in ev.values()), 10000)
+
+
+
+def test_edit_preserves_crlf_and_rejects_entire_set_if_invalid(tmp_path):
+    import pytest
+    from bugbot.core.errors import PatchError
+    from bugbot.patches.edit import apply_edits, parse_edits
+
+    path = tmp_path / "app.py"
+    path.write_bytes(b"def f():\r\n\treturn 1\r\n")
+    edits = parse_edits(
+        "FILE: app.py\r\n<<<<<<< SEARCH\r\n\treturn 1\r\n=======\r\n"
+        "\treturn 2\r\n>>>>>>> REPLACE\r\n")
+    with pytest.raises(PatchError, match="Incomplete"):
+        parse_edits("FILE: app.py\n<<<<<<< SEARCH\nreturn 1\n=======\nreturn 2\n"
+                    ">>>>>>> REPLACE\nFILE: app.py\n<<<<<<< SEARCH\nreturn 2")
+    bad = {"path": "../app.py", "old": "1", "new": "3"}
+    with pytest.raises(PatchError):
+        apply_edits(tmp_path, [*edits, bad])
+    assert path.read_bytes() == b"def f():\r\n\treturn 1\r\n"
+    assert apply_edits(tmp_path, edits) == ["app.py"]
+    assert path.read_bytes() == b"def f():\r\n\treturn 2\r\n"

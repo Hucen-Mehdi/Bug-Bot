@@ -11,14 +11,23 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(s["total_cost_usd"], 2.0)
     def test_resumable_skips_done(self):
         root = Path(tempfile.mkdtemp()); results = root / "r.jsonl"
-        results.write_text(json.dumps({"task_id": "t1"}) + "\n")
         class Fake:
             def run(self, *a, **k):
                 return {"status": "completed", "model_usage": {"cost_usd": 0.1, "total_tokens": 5}}
+
         tasks = [{"id": "t1", "repo": "r", "test": "t"}, {"id": "t2", "repo": "r", "test": "t"}]
-        summary = run_bench(lambda: Fake(), tasks, results)
-        self.assertEqual(summary["tasks"], 1)
-        self.assertEqual(summary["solved"], 1)
+        expected = run_bench(lambda: Fake(), tasks, results)
+        first, _ = results.read_text().splitlines()
+        results.write_text(first + "\n")
+        with self.assertRaises(FileExistsError):
+            run_bench(lambda: Fake(), tasks, results)
+        summary = run_bench(lambda: Fake(), tasks, results, resume=True)
+        self.assertEqual(summary["tasks"], 2)
+        self.assertEqual(summary["solved"], 2)
+        self.assertEqual(summary["total_cost_usd"], expected["total_cost_usd"])
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            run_bench(lambda: Fake(), tasks, results, resume=True,
+                      settings_metadata={"model": "different"})
 
     def test_failed_task_reports_gateway_usage(self):
         root = Path(tempfile.mkdtemp()); results = root / "r.jsonl"

@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from bugbot.repository.context import select_evidence
 from bugbot.repository.inspector import IGNORED_DIRS, ALLOWED_EXTENSIONS, inspect_repository
 
-MODES = ((48000, 12000), (24000, 3000))
+MODES = ((48000, 12000), (24000, 3000), (36000, 3000))
 
 def git(cache, *args):
     return subprocess.check_output(["git", "-C", str(cache), *args], timeout=60)
@@ -43,12 +43,13 @@ def score(cache, parent, fix, tests, excerpts):
                 relevant.setdefault(path, [])
         elif path and line.startswith("-") and line[1:].strip():
             relevant[path].append(line[1:])
+    visible = {path: set(value.splitlines()) for path, value in excerpts.items()}
     return {
         "all_source_files_visible": bool(relevant) and set(relevant) <= set(excerpts),
         "source_files": len(relevant),
         "changed_old_lines": sum(map(len, relevant.values())),
         "visible_old_lines_upper_bound": sum(
-            line in set(excerpts.get(path, "").splitlines())
+            line in visible.get(path, ())
             for path, lines in relevant.items() for line in lines
         ),
     }

@@ -34,6 +34,7 @@ replacement text
 Requirements:
 - SEARCH text must be copied exactly from the evidence, including
   indentation, and must occur exactly once in that file.
+- Line range headers such as [Lines 12-20] describe excerpts. Exclude them from SEARCH.
 - No explanations, no unified diff. Do not modify unrelated files.
 """
     response = gateway.complete(prompt)

@@ -35,29 +35,41 @@ def _imported_modules(files: dict[str, str]) -> set[str]:
     return mods
 
 
-def _windows(content: str, words: set[str], budget: int, context: int = 40) -> str:
+def _windows(content: str, words: set[str], budget: int,
+             symbols: set[str], anchors: set[int]) -> str:
     lines = content.splitlines()
-    hits = [i for i, ln in enumerate(lines)
-            if any(w in ln.lower() for w in words)]
-    if not hits:
-        return content[:budget]
-    spans = []
-    for i in hits:
-        lo, hi = max(0, i - context), min(len(lines), i + context + 1)
-        if spans and lo <= spans[-1][1]:
-            spans[-1] = (spans[-1][0], max(spans[-1][1], hi))
-        else:
-            spans.append((lo, hi))
-    out, used = [], 0
-    for lo, hi in spans:
-        piece = "\n".join(lines[lo:hi]) + "\n"
-        if used + len(piece) > budget and out:
+    matches = []
+    for i, line in enumerate(lines):
+        tokens = set(re.findall(r"[A-Za-z_]\w*", line))
+        score = 20 * (i in anchors) + 6 * len(tokens & symbols)
+        score += len({token.lower() for token in tokens} & words)
+        if score:
+            matches.append((-score, i))
+    ranked = sorted(matches) or [(0, 0)]
+    used = 0
+    excerpts = []
+    for _, i in ranked:
+        if any(lo <= i < hi for lo, hi, _ in excerpts):
+            continue
+        lo, hi = max(0, i - 8), min(len(lines), i + 13)
+        while lo < hi:
+            header = f"[Lines {lo + 1}-{hi}]\n"
+            excerpt = header + "\n".join(lines[lo:hi]) + "\n"
+            if used + len(excerpt) <= budget and not any(
+                lo < stop and hi > start for start, stop, _ in excerpts
+            ):
+                excerpts.append((lo, hi, excerpt))
+                used += len(excerpt)
+                break
+            if i - lo >= hi - i - 1 and lo < i:
+                lo += 1
+            elif hi > i + 1:
+                hi -= 1
+            else:
+                break
+        if budget - used < 100 or len(excerpts) == 8:
             break
-        out.append(piece[:budget - used])
-        used += len(piece)
-        if used >= budget:
-            break
-    return "\n".join(out)
+    return "".join(excerpt for _, _, excerpt in sorted(excerpts))
 
 
 def select_evidence(files: dict[str, str], description: str,
@@ -66,6 +78,14 @@ def select_evidence(files: dict[str, str], description: str,
     words = _keywords(description) | _keywords(failure_output)
     tb_paths = _traceback_paths(failure_output)
     imported = _imported_modules(files)
+    locations = [
+        ((python_path or other_path).replace("\\", "/").lower(),
+         int(python_line or other_line) - 1)
+        for python_path, python_line, other_path, other_line in re.findall(
+            r'File "([^"]+)", line (\d+)|([\w./-]+\.(?:py|js|ts|go)):(\d+)',
+            failure_output or "",
+        )
+    ]
     # Symbols the tests exercise: definitions of these in source files
     # are prime suspects even when the title shares no words.
     test_text = "\n".join(c for pth, c in files.items() if "test" in pth.lower())
@@ -81,7 +101,8 @@ def select_evidence(files: dict[str, str], description: str,
         if stem in imported:
             s += 40
         s += sum(3 for w in words if w in low)
-        s += sum(1 for w in words if w in content.lower())
+        lower = content.lower()
+        s += sum(1 for w in words if w in lower)
         if "test" not in low:
             defined = set(re.findall(r"(?:def|class|func|function)\s+\(?[\w*]*\)?\s*([A-Za-z_][A-Za-z0-9_]*)", content))
             s += 10 * len(defined & test_symbols)
@@ -97,7 +118,13 @@ def select_evidence(files: dict[str, str], description: str,
         if used >= budget_chars:
             break
         allowance = min(per_file_chars, budget_chars - used)
-        piece = content if len(content) <= allowance else _windows(content, words, allowance)
+        anchors = {line for target, line in locations
+                   if target == path.lower() or target.endswith("/" + path.lower())}
+        piece = content if len(content) <= allowance else _windows(
+            content, words, allowance, test_symbols, anchors
+        )
+        if not piece:
+            continue
         evidence[path] = piece
         used += len(piece)
     return evidence

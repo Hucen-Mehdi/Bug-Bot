@@ -47,7 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
     smoke = sub.add_parser("smoke", help="one small live model call: streaming, usage, cost")
     bench = sub.add_parser("bench", help="run the benchmark and report solve rate/cost/time")
     bench.add_argument("--split", default="dev", choices=["dev", "holdout", "all"])
-    bench.add_argument("--results", default="benchmarks/results.jsonl")
+    bench.add_argument("--results", help="New results JSONL path, or existing path with --resume")
+    bench.add_argument("--resume", action="store_true")
     bench.add_argument("--tasks", default="",
                        help="comma-separated task ids to run, in order")
     bench.add_argument("--limit", type=int, default=0,
@@ -138,7 +139,23 @@ def main(argv=None) -> int:
                 limit=args.limit or None,
                 language=args.language or None)
             print(f"bench: {len(tasks)} task(s), model {settings.model}")
-            summary = run_bench(lambda: Orchestrator(settings), tasks, Path(args.results))
+            from uuid import uuid4
+
+            if args.resume and not args.results:
+                raise ValueError("--resume requires --results.")
+            results = Path(args.results) if args.results else Path(
+                f"logs/benchmarks/run-{uuid4().hex}.jsonl"
+            )
+            metadata = {
+                name: getattr(settings, name) for name in (
+                    "provider", "model", "base_url", "max_attempts", "max_cost_usd",
+                    "request_timeout_s", "model_max_tokens", "model_retries",
+                    "prompt_budget_chars",
+                )
+            }
+            print(f"Results file: {results}")
+            summary = run_bench(lambda: Orchestrator(settings), tasks, results,
+                                resume=args.resume, settings_metadata=metadata)
             print(json.dumps(summary, indent=2))
             if os.getenv("GITHUB_ACTIONS") == "true":
                 print("::notice title=Bug-Bot bench::"
@@ -147,7 +164,6 @@ def main(argv=None) -> int:
                       f"solve_rate={summary['solve_rate']} "
                       f"total_cost_usd={summary['total_cost_usd']} "
                       f"median_seconds={summary['median_seconds']}")
-                results = Path(args.results)
                 if results.exists():
                     for line in results.read_text().splitlines():
                         if line.strip():

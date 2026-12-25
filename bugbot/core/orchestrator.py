@@ -8,7 +8,7 @@ from uuid import uuid4
 from bugbot.core.errors import BugBotError
 from bugbot.core.state import RunLifecycle, RunState
 from bugbot.agents.agents import Fixer, Planner, Reproducer, Reviewer
-from bugbot.execution.sandbox import prepare_image, run_in_sandbox
+from bugbot.execution.sandbox import prepare_image, remove_prepared_image, run_in_sandbox
 from bugbot.models.gateway import create_gateway
 from bugbot.patches.edit import apply_edits
 from bugbot.core.errors import PatchError
@@ -85,6 +85,7 @@ class Orchestrator:
             self.store.save(record)
             raise error
 
+        prepared_image = None
         try:
             lifecycle.transition(RunState.CLONING)
             run_workspace = self.settings.workspace_root / "runs" / uuid4().hex
@@ -98,8 +99,10 @@ class Orchestrator:
             if setup_command:
                 # PREPARE phase: deps installed with network on, no
                 # secrets, committed into the image the tests then run in.
-                image = prepare_image(image, setup_command,
-                                      f"bugbot-prepared-{run_id[:12]}")
+                prepared_image = prepare_image(image, setup_command,
+                                               f"bugbot-prepared-{run_id[:12]}",
+                                               repository=repository)
+                image = prepared_image
             record["languages"] = detect_languages(repository)
             record["workspace"] = str(repository)
 
@@ -117,6 +120,7 @@ class Orchestrator:
             record["expected_failure"] = expected_failure
 
             files = inspect_repository(repository)
+            source_paths = {item.path for item in files}
             evidence = {}
 
             for item in files:
@@ -132,7 +136,9 @@ class Orchestrator:
                 raise BugBotError("No readable source files found.")
 
             baseline_tail = ((baseline.stdout or "") + (baseline.stderr or ""))[-4000:]
-            evidence = select_evidence(evidence, description, self.settings.prompt_budget_chars, failure_output=baseline_tail)
+            candidates = evidence
+            evidence = select_evidence(candidates, description, self.settings.prompt_budget_chars,
+                                       failure_output=baseline_tail)
             lifecycle.transition(RunState.ANALYZING)
             diagnosis = Planner().plan(self.gateway, description, evidence, failure_output=baseline_tail)
             mark_phase("planner_s")
@@ -146,18 +152,23 @@ class Orchestrator:
                 if lifecycle.state is not RunState.PATCHING:
                     lifecycle.transition(RunState.PATCHING)
 
-                feedback = ("Failing test output:\n" + baseline_tail) if attempt == 1 else last_error
+                feedback = "Failing test output:\n" + baseline_tail
+                if attempt > 1:
+                    feedback += "\nPrevious attempt:\n" + last_error
                 try:
                     edits = Fixer().fix(self.gateway, description, diagnosis,
                                         evidence, feedback=feedback)
                     review = Reviewer().review(edits, diagnosis)
                     if not review.accepted:
                         raise PatchError(f"Reviewer rejected edits: {review.reason}")
-                    changed = apply_edits(repository, edits, allowed_test_paths=diagnosis.affected_files)
+                    changed = apply_edits(repository, edits, protected_paths=test_files or (),
+                                          source_paths=source_paths)
                 except (PatchError, BugBotError) as exc:
                     last_error = str(exc)
                     if attempt == self.settings.max_attempts:
                         raise BugBotError(last_error) from exc
+                    evidence = select_evidence(candidates, description, self.settings.prompt_budget_chars,
+                                               failure_output=baseline_tail + "\n" + last_error)
                     continue
                 applied_patch = changed
 
@@ -202,16 +213,8 @@ class Orchestrator:
                 if attempt == self.settings.max_attempts:
                     raise BugBotError(last_error)
 
-                evidence = {}
-                for item in inspect_repository(repository):
-                    path = repository / item.path
-                    try:
-                        evidence[item.path] = path.read_text(
-                            encoding="utf-8", errors="replace"
-                        )
-                    except OSError:
-                        continue
-                evidence = select_evidence(evidence, description, self.settings.prompt_budget_chars)
+                evidence = select_evidence(candidates, description, self.settings.prompt_budget_chars,
+                                           failure_output=baseline_tail + "\n" + last_error)
 
             raise BugBotError(last_error)
 
@@ -220,3 +223,6 @@ class Orchestrator:
                 subprocess.run(["git", "checkout", "--", *applied_patch],
                                cwd=repository, capture_output=True, timeout=60)
             fail(exc)
+        finally:
+            if prepared_image:
+                remove_prepared_image(prepared_image)

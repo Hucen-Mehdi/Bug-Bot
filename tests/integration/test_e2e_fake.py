@@ -44,3 +44,36 @@ def test_fake_provider_fixes_add(tmp_path):
     data = json.loads(result.stdout)
     assert data["status"] == "completed"
     assert data["attempts"] == 1, data
+
+def test_prepare_uses_disposable_source_and_keeps_installed_dependencies(tmp_path):
+    from uuid import uuid4
+
+    from bugbot.execution.sandbox import prepare_image, remove_prepared_image, run_in_sandbox
+
+    if not shutil.which("docker"):
+        pytest.skip("Docker CLI is not installed")
+    try:
+        docker = subprocess.run(
+            ["docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10
+        )
+    except subprocess.TimeoutExpired:
+        pytest.skip("Docker daemon did not respond")
+    if docker.returncode != 0:
+        pytest.skip("Docker is not available")
+    (tmp_path / "app.py").write_text("print('source')\n")
+    (tmp_path / ".env").write_text("synthetic=secret\n")
+    tag = f"bugbot-prepare-test-{uuid4().hex}"
+    try:
+        prepare_image(
+            "python:3.12-slim",
+            "test -f app.py && test ! -e .env && touch only-on-copy && touch /opt/prepared",
+            tag, repository=tmp_path,
+        )
+        assert not (tmp_path / "only-on-copy").exists()
+        result = run_in_sandbox(
+            tag, ["sh", "-ec", "test -f /opt/prepared && test -f app.py && test ! -e .env"],
+            tmp_path,
+        )
+        assert result.passed, result.stderr
+    finally:
+        remove_prepared_image(tag)
