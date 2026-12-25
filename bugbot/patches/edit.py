@@ -6,6 +6,7 @@ so a malformed hunk can never reach `git apply`.
 
 import ast
 import json
+import keyword
 import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -119,8 +120,8 @@ def _parse_blocks(lines: list[str]) -> list[dict]:
 def _unique_keys(pairs):
     result = {}
     for key, value in pairs:
-        if key in result:
-            raise EditFormatError("duplicate_key", "JSON repeats a key. Use each field once.")
+        if key in result and json.dumps(result[key], sort_keys=True) != json.dumps(value, sort_keys=True):
+            raise EditFormatError("duplicate_key", "JSON repeats a key with conflicting values. Use each field once.")
         result[key] = value
     return result
 
@@ -348,10 +349,27 @@ def _find_line_match(text: str, old: str, path: str) -> tuple[int, int]:
         return hits[0]
     if hits:
         raise PatchError(f"Old text matches multiple places in {path}. Include more context.")
+    anchor = anchors[0] if anchors else _hint_line(lines, old)
     hint = ""
-    if anchors:
-        start = max(0, anchors[0] - 1)
+    if anchor is not None:
+        start = max(0, anchor - 2)
         stop = min(len(lines), start + 5)
         snippet = "\n".join(lines[start:stop])[:500]
         hint = f"\nNearby source, lines {start + 1}-{stop}:\n{snippet}"
-    raise PatchError(f"Old text not found in {path}. Copy the current source exactly.{hint}")
+    raise EditTargetError(path, f"Old text not found in {path}. Copy the current source exactly.{hint}")
+
+
+def _hint_line(lines: list[str], search: str) -> int | None:
+    """Choose relevant current source for feedback without guessing an edit."""
+    tokens = {word for word in re.findall(r"[A-Za-z_]\w{2,}", search)
+              if not keyword.iskeyword(word) and word not in {"self", "this", "const", "let", "var"}}
+    best = None
+    best_score = 0
+    for index, line in enumerate(lines):
+        matches = tokens.intersection(re.findall(r"[A-Za-z_]\w{2,}", line))
+        if len(matches) < 2 and not any(len(word) >= 6 for word in matches):
+            continue
+        score = sum(min(len(word), 12) for word in matches)
+        if score > best_score:
+            best, best_score = index, score
+    return best

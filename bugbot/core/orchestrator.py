@@ -239,7 +239,7 @@ class Orchestrator:
                 applied_patch = None
 
                 if attempt == self.settings.max_attempts:
-                    raise BugBotError(last_error + "\\nPost-fix test output (tail):\\n" + latest_failure)
+                    raise BugBotError(last_error + "\nPost-fix test output (tail):\n" + latest_failure)
 
                 evidence = refresh_evidence(attempted)
 

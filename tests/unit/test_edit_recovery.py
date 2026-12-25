@@ -94,3 +94,19 @@ def test_missing_source_path_lists_candidate_without_applying(tmp_path):
                     source_paths={"src/calc.py"})
     assert caught.value.candidates == ("src/calc.py",)
     assert source.read_bytes() == b"value = 1\n"
+
+
+def test_identical_duplicate_json_keys_do_not_change_edit_meaning():
+    reply = '{"path":"app.py","old":"value = 1","new":"value = 2","new":"value = 2"}'
+    assert parse_edits(reply) == [{"path": "app.py", "old": "value = 1", "new": "value = 2"}]
+
+
+def test_stale_search_returns_nearby_actual_source_without_editing(tmp_path):
+    source = tmp_path / "calc.py"
+    original = b"limit = 9\ndef update_counter(counter):\n    return counter + 2\n"
+    source.write_bytes(original)
+    with pytest.raises(EditTargetError, match="Nearby source") as caught:
+        apply_edits(tmp_path, [{"path": "calc.py", "old": "    return counter + 1",
+                               "new": "    return counter + 3"}])
+    assert "return counter + 2" in str(caught.value)
+    assert source.read_bytes() == original
