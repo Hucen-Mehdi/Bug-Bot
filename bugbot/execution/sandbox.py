@@ -36,6 +36,7 @@ def run_in_sandbox(
     command: list[str],
     repository: Path,
     timeout: int = 300,
+    *, executable_tmp: bool = False,
 ) -> TestResult:
     repository = Path(repository).resolve()
 
@@ -57,6 +58,10 @@ def run_in_sandbox(
         shutil.rmtree(tmp, ignore_errors=True)
         raise
     name = "bugbot-test-" + uuid4().hex
+    exec_tmp = (
+        ["--tmpfs", "/run/bugbot-exec:rw,exec,nosuid,nodev,size=128m,mode=1777",
+         "--env", "GOTMPDIR=/run/bugbot-exec"] if executable_tmp else []
+    )
     docker_command = [
         "docker", "run", "--rm", "--name", name,
         "--network", "none",
@@ -71,6 +76,7 @@ def run_in_sandbox(
         "--env", "HOME=/tmp",
         "--env", "PYTHONDONTWRITEBYTECODE=1",
         "--env", "GOCACHE=/tmp/go-build",
+        *exec_tmp,
         "--env", "GIT_CONFIG_NOSYSTEM=1",
         "--mount", f"type=bind,src={work_copy},dst=/workspace,readonly",
         "--workdir", "/workspace",

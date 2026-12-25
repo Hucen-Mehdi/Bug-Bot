@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -17,6 +18,7 @@ def clone_repository(
     fix_commit: str | None = None,
     test_files: list[str] | None = None,
     snapshot_cache: Path | None = None,
+    deadline: float | None = None,
 ) -> Path:
     parsed = urlparse(repo_url)
     if os.getenv("BUGBOT_MODEL_PROVIDER")=="fake" and Path(repo_url).is_dir():
@@ -43,6 +45,14 @@ def clone_repository(
     root = Path(workspace_root).expanduser().resolve()
     destination = root / name
 
+    def limit(seconds):
+        if deadline is None:
+            return seconds
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RepositoryError("Repository checkout time budget exhausted.")
+        return min(seconds, remaining)
+
     stage = "preparing the workspace"
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -62,13 +72,13 @@ def clone_repository(
                 raise RepositoryError("Invalid cached Git object directory.")
             subprocess.run(
                 ["git", "init", "-q", "--", str(destination)],
-                check=True, capture_output=True, timeout=timeout,
+                check=True, capture_output=True, timeout=limit(timeout),
             )
             alternates = destination / ".git" / "objects" / "info" / "alternates"
             alternates.write_bytes((objects.as_posix() + "\n").encode("utf-8"))
             subprocess.run(
                 ["git", "-C", str(destination), "config", "core.autocrlf", "false"],
-                check=True, capture_output=True, timeout=timeout,
+                check=True, capture_output=True, timeout=limit(timeout),
             )
         elif parent_commit:
             clone_cmd += ["--filter=blob:none", "--no-checkout"]
@@ -78,11 +88,11 @@ def clone_repository(
             source = repo_url
         if snapshot_cache is None:
             clone_cmd += ["--", source, str(destination)]
-            subprocess.run(clone_cmd, check=True, capture_output=True, timeout=max(timeout, 600))
+            subprocess.run(clone_cmd, check=True, capture_output=True, timeout=limit(max(timeout, 600)))
         if parent_commit:
             def git(*args):
                 return subprocess.run(
-                    ["git", *args], cwd=destination, check=True, capture_output=True, timeout=120,
+                    ["git", *args], cwd=destination, check=True, capture_output=True, timeout=limit(120),
                 ).stdout
 
             stage = "validating pinned revisions"

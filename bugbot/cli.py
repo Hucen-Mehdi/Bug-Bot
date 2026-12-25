@@ -41,6 +41,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--publish-pr", action="store_true", help="after a verified fix, commit it to a new branch and open a pull request (requires the gh CLI)")
     run.add_argument("--pr-base", default="main", help="base branch for the pull request (default: main)")
 
+    scan = sub.add_parser("scan", help="discover reproducible test failures without a model")
+    scan.add_argument("repo_url", help="Public HTTPS GitHub repository")
+    scan.add_argument("--language", choices=("python", "javascript", "go"))
+    scan.add_argument("--timeout", type=int, choices=range(30, 601), default=300,
+                      metavar="30-600", help="Scan time budget in seconds")
+
     inspect_cmd = sub.add_parser("inspect", help="list the source files Bug-Bot would consider in a local checkout")
     inspect_cmd.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
 
@@ -92,6 +98,13 @@ def main(argv=None) -> int:
         parser.print_help()
         return 2
     try:
+        if args.command == "scan":
+            from bugbot.repository.scan import scan_repository
+
+            report = scan_repository(args.repo_url, language=args.language, timeout=args.timeout)
+            print(json.dumps(report, indent=2))
+            conclusive = {"tests_passed", "reproduced"}
+            return 0 if all(result["status"] in conclusive for result in report["results"]) else 1
         if args.command == "inspect":
             root = _require_directory(args.path)
             files = inspect_repository(root)

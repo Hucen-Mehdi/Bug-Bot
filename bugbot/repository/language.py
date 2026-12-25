@@ -6,6 +6,7 @@ LANGUAGE_FILES = {
     "python": {".py"},
     "typescript": {".ts", ".tsx"},
     "javascript": {".js", ".jsx", ".mjs", ".cjs"},
+    "go": {".go"},
     "rust": {".rs"},
 }
 
