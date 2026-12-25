@@ -67,8 +67,13 @@ class ModelGateway:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt must be a non-empty string.")
 
+        timeout = getattr(self._provider, "request_timeout_s", None)
+        deadline = time.monotonic() + timeout if isinstance(timeout, (int, float)) else None
         attempt = 0
         while True:
+            remaining = deadline - time.monotonic() if deadline is not None else None
+            if remaining is not None and remaining <= 0:
+                raise ModelError("Model request timed out before retry.")
             attempt += 1
             reserved = 0.0
             if self.budget:
@@ -78,7 +83,9 @@ class ModelGateway:
                 reserved = self.budget.reserve(len(prompt.encode("utf-8")), output_cap)
             started = time.monotonic()
             try:
-                if self._accepts_attempt:
+                if deadline is not None:
+                    response = self._provider.complete(prompt, attempt=attempt, timeout_s=remaining)
+                elif self._accepts_attempt:
                     response = self._provider.complete(prompt, attempt=attempt)
                 else:
                     response = self._provider.complete(prompt)
@@ -93,7 +100,10 @@ class ModelGateway:
                     self.budget.charge(reserved)
                 if attempt > self.retries or not any(k in str(exc) for k in RETRYABLE):
                     raise
-                time.sleep(self.backoff_s * (2 ** (attempt - 1)))
+                delay = self.backoff_s * (2 ** (attempt - 1))
+                if deadline is not None and time.monotonic() + delay >= deadline:
+                    raise
+                time.sleep(delay)
                 continue
             break
         self.requests += 1

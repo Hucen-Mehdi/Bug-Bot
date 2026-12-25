@@ -1,6 +1,10 @@
 """NVIDIA OpenAI-compatible chat completion adapter."""
 
 import json
+import subprocess
+import sys
+from dataclasses import asdict
+from types import SimpleNamespace
 
 import requests
 
@@ -18,7 +22,37 @@ class NvidiaProvider:
         self._max_tokens = settings.model_max_tokens
         self._session = requests.Session()
 
-    def complete(self, prompt: str, attempt: int = 1) -> ModelResponse:
+    @property
+    def request_timeout_s(self) -> float:
+        return self._timeout
+
+    def complete(self, prompt: str, attempt: int = 1, *,
+                 timeout_s: float | None = None) -> ModelResponse:
+        # A separate process makes DNS, TLS and blocking socket reads cancellable.
+        # The key and prompt travel through stdin only.
+        timeout = min(self._timeout, timeout_s) if timeout_s is not None else self._timeout
+        if timeout <= 0:
+            raise ModelError("Model request timed out before dispatch.")
+        config = dict(model=self._model, api_key=self._api_key,
+                      base_url=self._endpoint.removesuffix("/chat/completions"),
+                      request_timeout_s=timeout, model_max_tokens=self._max_tokens)
+        payload = json.dumps(dict(config=config, prompt=prompt, attempt=attempt)).encode()
+        try:
+            worker = subprocess.run(
+                [sys.executable, "-c", "from bugbot.models.providers.nvidia import _worker; _worker()"],
+                input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                check=True, timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ModelError("Model request timed out.") from exc
+        except (subprocess.CalledProcessError, OSError) as exc:
+            raise ModelError("Model request worker failed.") from exc
+        result = json.loads(worker.stdout)
+        if "error" in result:
+            raise ModelError(result["error"])
+        return ModelResponse(**result)
+
+    def _complete(self, prompt: str, attempt: int) -> ModelResponse:
         try:
             response = self._session.post(
                 self._endpoint,
@@ -32,7 +66,10 @@ class NvidiaProvider:
             )
             try:
                 response.raise_for_status()
-                data = self._read_stream(response)
+                if "application/json" in response.headers.get("Content-Type", "").lower():
+                    data = response.json()
+                else:
+                    data = self._read_stream(response)
             finally:
                 response.close()
         except requests.Timeout as exc:
@@ -66,7 +103,7 @@ class NvidiaProvider:
         if finish_reason == "length":
             raise ModelError("Model output was truncated by the token limit.")
         if not isinstance(content, str) or not content.strip():
-            raise ModelError(f"Model provider returned empty content (finish_reason={finish_reason}).")
+            raise ModelError("Model provider returned empty content.")
 
         usage = data.get("usage") or {}
         if not isinstance(usage, dict):
@@ -86,7 +123,7 @@ class NvidiaProvider:
             prompt_tokens=token_count("prompt_tokens"),
             completion_tokens=token_count("completion_tokens"),
             total_tokens=token_count("total_tokens"),
-            finish_reason=finish_reason,
+            finish_reason=finish_reason if finish_reason in {"stop", "length", "content_filter", "tool_calls"} else None,
         )
 
 
@@ -114,24 +151,27 @@ class NvidiaProvider:
         finish_reason = None
         usage = {}
         model = None
-        saw_chunk = False
+        saw_chunk = saw_done = False
         for line in response.iter_lines(decode_unicode=True):
             if not line or not line.startswith("data:"):
                 continue
             payload = line[5:].strip()
             if payload == "[DONE]":
+                saw_done = True
                 break
             try:
                 chunk = json.loads(payload)
-            except ValueError:
-                continue
+            except ValueError as exc:
+                raise ModelError("Model provider returned malformed SSE.") from exc
+            if not isinstance(chunk, dict):
+                raise ModelError("Model provider returned malformed SSE.")
             saw_chunk = True
             model = chunk.get("model") or model
             if isinstance(chunk.get("usage"), dict):
                 usage = chunk["usage"]
             for choice in chunk.get("choices") or []:
                 delta = choice.get("delta") or {}
-                piece = delta.get("content") or delta.get("reasoning_content") if False else delta.get("content")
+                piece = delta.get("content")
                 if isinstance(piece, str):
                     content_parts.append(piece)
                 if choice.get("finish_reason"):
@@ -139,6 +179,8 @@ class NvidiaProvider:
         if not saw_chunk:
             # Provider ignored streaming; fall back to plain JSON body.
             return response.json()
+        if not saw_done or not finish_reason:
+            raise ModelError("Model output was truncated before the final SSE event.")
         return {
             "model": model,
             "choices": [{
@@ -147,3 +189,15 @@ class NvidiaProvider:
             }],
             "usage": usage,
         }
+
+
+def _worker():
+    request = json.load(sys.stdin)
+    provider = NvidiaProvider(SimpleNamespace(**request["config"]))
+    try:
+        response = asdict(provider._complete(request["prompt"], request["attempt"]))
+    except ModelError as exc:
+        response = {"error": str(exc)}
+    finally:
+        provider._session.close()
+    sys.stdout.write(json.dumps(response))
