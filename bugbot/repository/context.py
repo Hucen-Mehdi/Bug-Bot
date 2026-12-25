@@ -4,6 +4,7 @@ Large files are sent as line windows around matches, not the first
 12,000 characters (the buggy lines are rarely at the top).
 """
 
+import ast
 import re
 
 STOP = {"the", "a", "an", "is", "in", "on", "of", "to", "and", "or",
@@ -72,6 +73,35 @@ def _windows(content: str, words: set[str], budget: int,
     return "".join(excerpt for _, _, excerpt in sorted(excerpts))
 
 
+def _failing_python_test_context(files: dict[str, str], output: str) -> tuple[str, list[tuple[str, int]]]:
+    """Use the reported test node rather than unrelated tests for symbol ranking."""
+    nodes: dict[str, set[str]] = {}
+    for path, name in re.findall(
+        r"(?m)^\s*(?:FAILED|SUBFAILED[^\r\n]*?)\s+([^\s:]+\.py)::(?:\w+::)*(\w+)", output
+    ):
+        nodes.setdefault(path, set()).add(name)
+    pieces, anchors = [], []
+    for path, names in nodes.items():
+        if path not in files:
+            continue
+        text = files[path]
+        lines = text.splitlines()
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        tests = [node for node in ast.walk(tree)
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
+        if not tests:
+            continue
+        pieces.extend(lines[node.lineno - 1] for node in tree.body
+                      if isinstance(node, (ast.Import, ast.ImportFrom)))
+        for node in tests:
+            anchors.append((path.lower(), node.lineno - 1))
+            pieces.extend(lines[node.lineno - 1:node.end_lineno])
+    return "\n".join(pieces), anchors
+
+
 def select_evidence(files: dict[str, str], description: str,
                     budget_chars: int = 48000, per_file_chars: int = 12000,
                     max_files: int = 15, failure_output: str = "",
@@ -89,7 +119,9 @@ def select_evidence(files: dict[str, str], description: str,
     ]
     # Symbols the tests exercise: definitions of these in source files
     # are prime suspects even when the title shares no words.
-    test_text = "\n".join(c for pth, c in files.items() if "test" in pth.lower())
+    focused, test_anchors = _failing_python_test_context(files, failure_output)
+    locations.extend(test_anchors)
+    test_text = focused or "\\n".join(c for pth, c in files.items() if "test" in pth.lower())
     test_symbols = {w for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", test_text)}
 
     def score(item):

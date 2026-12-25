@@ -69,3 +69,16 @@ def test_traceback_anchors_precede_keyword_heavy_windows():
     output = _windows("\n".join(lines), set(), 400, symbols, {288})
     assert "raise ExactFailure()" in output
     assert len(output) <= 400
+
+
+def test_failing_node_focus_excludes_unrelated_test_symbols():
+    from bugbot.repository.context import _failing_python_test_context
+
+    path = "tests/test_example.py"
+    text = "from example import Wanted\n\ndef test_target():\n    assert Wanted()\n\ndef test_noise():\n    unrelated()\n"
+    focused, anchors = _failing_python_test_context(
+        {path: text}, f"FAILED {path}::test_target - AssertionError",
+    )
+    assert "Wanted" in focused
+    assert "unrelated" not in focused
+    assert anchors == [(path, 2)]
