@@ -134,3 +134,11 @@ def test_block_prompt_shows_parseable_output_contract():
         FormatCheckingProvider(), "a synthetic value regression", "incorrect constant",
         {"app.py": "value = 1\n"},
     ) == [{"path": "app.py", "old": "value = 1", "new": "value = 2"}]
+
+
+def test_duplicate_edit_fingerprint_ignores_line_ending_spelling():
+    from bugbot.core.orchestrator import _edit_fingerprint
+
+    one = [{"path": "app.py", "old": "a\r\nb", "new": "c\r\nd"}]
+    two = [{"new": "c\nd", "old": "a\nb", "path": "app.py"}]
+    assert _edit_fingerprint(one) == _edit_fingerprint(two)

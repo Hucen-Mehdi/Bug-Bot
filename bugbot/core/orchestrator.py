@@ -1,5 +1,7 @@
 """Main autonomous bug-fixing workflow."""
 
+import hashlib
+import json
 import subprocess
 import time
 from uuid import uuid4
@@ -29,6 +31,18 @@ def normalize_test_command(test_command):
     if isinstance(test_command, str):
         return ["sh", "-c", test_command]
     return test_command
+
+
+def _edit_fingerprint(edits: list[dict]) -> str:
+    normalized = [
+        {key: edit[key].replace("\r\n", "\n") for key in ("path", "old", "new")}
+        for edit in edits
+    ]
+    return hashlib.sha256(json.dumps(normalized, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+class RepeatedEditError(PatchError):
+    """A proposed edit set was already tested and rejected."""
 
 
 class Orchestrator:
@@ -155,6 +169,7 @@ class Orchestrator:
             last_error = "All patch attempts failed."
             latest_failure = baseline_tail
             edit_format = "blocks"
+            failed_edit_sets: set[str] = set()
 
             def refresh_evidence(paths):
                 return select_retry_evidence(
@@ -180,6 +195,12 @@ class Orchestrator:
                     review = Reviewer().review(edits, diagnosis)
                     if not review.accepted:
                         raise PatchError(f"Reviewer rejected edits: {review.reason}")
+                    fingerprint = _edit_fingerprint(edits)
+                    if fingerprint in failed_edit_sets:
+                        raise RepeatedEditError(
+                            "This exact edit set already failed verification. Use a different change "
+                            "that addresses the current failing test output."
+                        )
                     changed = apply_edits(repository, edits, protected_paths=test_files or (),
                                           source_paths=source_paths)
                 except BudgetExceededError:
@@ -253,6 +274,8 @@ class Orchestrator:
                     self.store.save(record)
                     return {"run_id": run_id, **record}
 
+                failed_edit_sets.add(fingerprint)
+                state_store.event("verification_rejected", {"attempt": attempt})
                 latest_failure = ((after_fix.stdout or "") + (after_fix.stderr or ""))[-4000:]
                 last_error = (f"Original failing tests did not report explicit passes: {', '.join(sorted(missing))}"
                               if missing else verification.reason)

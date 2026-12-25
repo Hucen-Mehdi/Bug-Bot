@@ -11,7 +11,7 @@ def run_git(repo, *args):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
 
 
-@pytest.mark.parametrize("recovery", [False, True])
+@pytest.mark.parametrize("recovery", ["none", "malformed", "repeat"])
 def test_fake_provider_fixes_add(tmp_path, recovery):
     if not shutil.which("docker"):
         pytest.skip("Docker CLI is not installed")
@@ -36,14 +36,18 @@ def test_fake_provider_fixes_add(tmp_path, recovery):
     diff = json.dumps({"edits": [{"path": "calc.py", "old": "    return a - b", "new": "    return a + b"}]})
     fake_file = tmp_path / "fake_response.txt"
     replies = [json.dumps(diagnosis)]
-    if recovery:
+    if recovery == "malformed":
         replies.append(
             "FILE: calc.py\n<<<<<<< SEARCH\n    return a - b\n=======\n"
             "    return 0\n>>>>>>> REPLACE\nFILE: calc.py\n<<<<<<< SEARCH\n    return 0"
         )
-        replies.append(json.dumps({"edits": [
-            {"path": "calc.py", "old": "    return a - b", "new": "    return a * b"},
-        ]}))
+    wrong = json.dumps({"edits": [
+        {"path": "calc.py", "old": "    return a - b", "new": "    return a * b"},
+    ]})
+    if recovery == "malformed":
+        replies.append(wrong)
+    elif recovery == "repeat":
+        replies.extend([wrong, wrong])
     replies.append(diff)
     fake_file.write_text("\n---BUGBOT---\n".join(replies), encoding="utf-8")
     env = os.environ.copy()
@@ -55,8 +59,8 @@ def test_fake_provider_fixes_add(tmp_path, recovery):
     assert result.returncode == 0, result.stdout + result.stderr
     data = json.loads(result.stdout)
     assert data["status"] == "completed"
-    assert data["attempts"] == (3 if recovery else 1), data
-    if recovery:
+    assert data["attempts"] == (1 if recovery == "none" else 3), data
+    if recovery != "none":
         from pathlib import Path
 
         events = [
@@ -64,8 +68,10 @@ def test_fake_provider_fixes_add(tmp_path, recovery):
             for line in (tmp_path / "ws" / "runs-state" / data["run_id"] / "events.jsonl")
             .read_text(encoding="utf-8").splitlines()
         ]
+        expected = "incomplete_block" if recovery == "malformed" else "RepeatedEditError"
         assert any(event["kind"] == "edit_rejected"
-                   and event["data"]["cause"] == "incomplete_block" for event in events)
+                   and event["data"]["cause"] == expected for event in events)
+        assert sum(event["kind"] == "verification_rejected" for event in events) == 1
         assert "return a + b" in (Path(data["workspace"]) / "calc.py").read_text()
 
 def test_prepare_uses_disposable_source_and_keeps_installed_dependencies(tmp_path):
