@@ -39,55 +39,145 @@ def _is_test_path(rel: Path) -> bool:
     )
 
 
+class EditFormatError(PatchError):
+    """A model reply did not contain a complete, unambiguous edit set."""
+
+    def __init__(self, code: str, detail: str, *, line: int | None = None,
+                 block: int | None = None, path: str | None = None):
+        self.code = code
+        self.line = line
+        self.block = block
+        self.path = path if path and re.fullmatch(r"[\w./ -]{1,240}", path) else None
+        location = f"Edit {block}" if block is not None else "Edit reply"
+        if self.path:
+            location += f" for {self.path}"
+        if line is not None:
+            location += f" at reply line {line}"
+        super().__init__(f"{location}: {detail}")
+
+
+_SEARCH = "<<<<<<< SEARCH"
+_DIVIDER = "======="
+_REPLACE = ">>>>>>> REPLACE"
+_MARKERS = {_SEARCH, _DIVIDER, _REPLACE}
+_HEADER = re.compile(r"(?:FILE:[ \t]*)?([^:\r\n]+\.[A-Za-z0-9]+)[ \t]*")
+
+
+def _parse_blocks(lines: list[str]) -> list[dict]:
+    edits = []
+    path = None
+    header_line = None
+    section = None
+    search = []
+    replacement = []
+
+    def reject(code, detail, line):
+        raise EditFormatError(code, detail, block=len(edits) + 1, path=path, line=line)
+
+    for line_number, line in enumerate(lines, 1):
+        marker = line.rstrip(" \t")
+        if section is None:
+            if marker == _SEARCH:
+                if not path:
+                    reject("missing_file", "Add FILE: relative/path immediately before SEARCH.", line_number)
+                section = "search"
+            elif marker in _MARKERS:
+                reject("unexpected_marker", "Start a new block with FILE and SEARCH.", line_number)
+            else:
+                if re.match(r"^[ \t]*(?:[\[{]|diff --git |--- a/|\+\+\+ b/|@@ )", line):
+                    reject("mixed_formats", "Use a single format for the entire edit set.", line_number)
+                header = _HEADER.fullmatch(line.strip())
+                next_is_search = line_number < len(lines) and lines[line_number].strip() == _SEARCH
+                if line.lstrip().startswith("FILE:") or (header and next_is_search):
+                    if path:
+                        reject("missing_search", "Incomplete edit. Add <<<<<<< SEARCH after the file header.", line_number)
+                    if not header:
+                        reject("invalid_file", "Use FILE: relative/path with a file extension.", line_number)
+                    path, header_line = header[1].strip(), line_number
+            continue
+
+        if marker == _DIVIDER and section == "search":
+            if not "\n".join(search).strip():
+                reject("empty_search", "SEARCH must contain exact non-empty source text.", line_number)
+            section = "replace"
+        elif marker == _REPLACE and section == "replace":
+            edits.append({"path": path, "old": "\n".join(search), "new": "\n".join(replacement)})
+            path = section = None
+            search, replacement = [], []
+        elif marker in _MARKERS:
+            expected = _DIVIDER if section == "search" else _REPLACE
+            reject("unexpected_marker", f"Incomplete edit. Expected {expected} before this marker.", line_number)
+        else:
+            (search if section == "search" else replacement).append(line)
+
+    if path:
+        expected = {None: _SEARCH, "search": _DIVIDER, "replace": _REPLACE}[section]
+        reject("incomplete_block", f"Incomplete edit. Missing {expected}. Resend the full edit set.", header_line)
+    return edits
+
+
+def _unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise EditFormatError("duplicate_key", "JSON repeats a key. Use each field once.")
+        result[key] = value
+    return result
+
+
+def _one_field(edit, names, path, block):
+    values = [edit[name] for name in names if name in edit]
+    if len(values) > 1 and any(value != values[0] for value in values[1:]):
+        raise EditFormatError("conflicting_fields", f"Conflicting values for {names[0]}.",
+                              path=path, block=block)
+    return values[0] if values else None
+
+
 def parse_edits(content: str) -> list[dict]:
-    """Tolerant edit parsing: models wrap JSON in fences/prose and
-    use variant key names (bench runs 3-4, py-parse)."""
+    """Parse one complete edit set, tolerating prose, fences and CRLF."""
     text = (content or "").replace("\r\n", "\n").strip()
-    pattern = re.compile(
-        r"^(?:FILE:[ \t]*)?([^\n]+\.\w+)[ \t]*\n"
-        r"<<<<<<< SEARCH[ \t]*\n(.*?)\n"
-        r"=======[ \t]*\n(.*?)\n>>>>>>> REPLACE[ \t]*$",
-        re.M | re.S,
-    )
-    marker = re.compile(r"^(?:<<<<<<< SEARCH|=======|>>>>>>> REPLACE)[ \t]*$", re.M)
-    if marker.search(text):
-        matches = list(pattern.finditer(text))
-        remainder = pattern.sub("", text)
-        if not matches or marker.search(remainder) or any(
-            len(marker.findall(match[0])) != 3 or not match[2]
-            for match in matches
-        ):
-            raise PatchError("Incomplete or ambiguous SEARCH/REPLACE blocks.")
-        return [{"path": m[1].strip(), "old": m[2], "new": m[3]} for m in matches]
+    lines = text.split("\n")
+    if any(line.rstrip(" \t") in _MARKERS or line.lstrip().startswith("FILE:") for line in lines):
+        return _parse_blocks(lines)
     if re.search(r"^(?:diff --git |--- a/|\+\+\+ b/|@@ )", text, re.M):
         return _parse_diff(text)
     start = re.search(r"[\[{]", text)
     if start is None:
-        raise PatchError("Edits are not valid JSON.")
+        raise EditFormatError("missing_edits", "Return complete FILE blocks or a JSON edits array.")
     # Strip trailing commas outside quoted strings only.
     candidate = re.sub(r'"(?:\\.|[^"\\])*"|,(?=\s*[}\]])',
                        lambda match: match[0] if match[0].startswith('"') else "",
                        text[start.start():])
     try:
-        data, end = json.JSONDecoder().raw_decode(candidate)
-    except ValueError as exc:
-        raise PatchError("Edits are not valid JSON.") from exc
+        data, end = json.JSONDecoder(object_pairs_hook=_unique_keys).raw_decode(candidate)
+    except json.JSONDecodeError as exc:
+        line = text.count("\n", 0, start.start()) + exc.lineno
+        raise EditFormatError("invalid_json", f"Invalid JSON at column {exc.colno}. "
+                              "Resend the entire edits array with quoted strings and closing brackets.",
+                              line=line) from exc
     if re.search(r"[\[\]{}]", candidate[end:]):
-        raise PatchError("Unexpected content after edit JSON.")
+        raise EditFormatError("extra_json", "Return exactly one JSON edit set.")
     if isinstance(data, dict):
-        data = data.get("edits") or data.get("patches") or [data]
+        if "edits" in data and "patches" in data:
+            raise EditFormatError("conflicting_fields", "Use one edits array.")
+        data = data.get("edits", data.get("patches", [data]))
     if not isinstance(data, list) or not data:
-        raise PatchError('Expected {"edits": [{"path","old","new"}, ...]}.')
+        raise EditFormatError("missing_edits", "Expected a non-empty edits array.")
     edits = []
-    for edit in data:
+    for block, edit in enumerate(data, 1):
         if not isinstance(edit, dict):
-            raise PatchError(f"Invalid edit block: {edit!r}")
-        path = edit.get("path") or edit.get("file") or edit.get("filename")
-        old = edit.get("old") or edit.get("search") or edit.get("old_text") or edit.get("before")
-        new = edit.get("new", edit.get("replace", edit.get("new_text", edit.get("after"))))
-        if not (isinstance(path, str) and path and isinstance(old, str) and old
-                and isinstance(new, str)):
-            raise PatchError(f"Invalid edit block: {edit!r}")
+            raise EditFormatError("invalid_edit", "Each edit must be an object.", block=block)
+        path = _one_field(edit, ("path", "file", "filename"), None, block)
+        if not isinstance(path, str) or not path.strip():
+            raise EditFormatError("invalid_file", "Provide a non-empty relative path.", block=block)
+        old = _one_field(edit, ("old", "search", "old_text", "before"), path, block)
+        new = _one_field(edit, ("new", "replace", "new_text", "after"), path, block)
+        if not isinstance(old, str) or not old.strip():
+            raise EditFormatError("empty_search", "Provide exact non-empty text in old.",
+                                  path=path, block=block)
+        if not isinstance(new, str):
+            raise EditFormatError("missing_replace", "Provide a string in new. Use an empty string to delete.",
+                                  path=path, block=block)
         edits.append({"path": path, "old": old, "new": new})
     return edits
 
@@ -140,6 +230,19 @@ def _parse_diff(text: str) -> list[dict]:
     return edits
 
 
+class EditTargetError(PatchError):
+    def __init__(self, path: str, detail: str, *, candidates=()):
+        self.path = path
+        self.candidates = tuple(candidates)
+        hint = f" Candidate source paths: {', '.join(self.candidates)}." if candidates else ""
+        super().__init__(detail + hint)
+
+
+def _similar_paths(raw, allowed):
+    name = PurePosixPath(raw).name.casefold()
+    return sorted(path for path in allowed or () if PurePosixPath(path).name.casefold() == name)[:5]
+
+
 def apply_edits(repository: Path, edits: list[dict], *,
                 protected_paths=(), source_paths=None) -> list[str]:
     """Validate the entire edit set before writing and restore bytes on failure."""
@@ -162,15 +265,15 @@ def apply_edits(repository: Path, edits: list[dict], *,
         if _is_secret_path(rel) or _is_test_path(rel) or raw.casefold() in protected:
             raise PatchError(f"Edit target is a protected file: {raw}")
         if rel.suffix.lower() not in SOURCE_SUFFIXES or (allowed is not None and raw not in allowed):
-            raise PatchError(f"Edit target is outside the allowed source files: {raw}")
+            raise EditTargetError(raw, f"Edit target is outside the allowed source files: {raw}.",
+                                  candidates=_similar_paths(raw, allowed))
         entry = repository.joinpath(*rel.parts)
         if any(p.is_symlink() for p in (entry, *entry.parents) if p != repository and repository in p.parents):
             raise PatchError(f"Edit target uses a symbolic link: {raw}")
         target = entry.resolve()
         if repository not in target.parents or not target.is_file():
-            nearby = sorted(p for p in allowed or () if PurePosixPath(p).name == rel.name)
-            hint = f" Candidates: {', '.join(nearby[:5])}." if nearby else ""
-            raise PatchError(f"Edit target does not exist: {raw}.{hint}")
+            raise EditTargetError(raw, f"Edit target does not exist: {raw}.",
+                                  candidates=_similar_paths(raw, allowed))
 
         try:
             if target not in originals:

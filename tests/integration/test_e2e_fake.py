@@ -11,7 +11,8 @@ def run_git(repo, *args):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
 
 
-def test_fake_provider_fixes_add(tmp_path):
+@pytest.mark.parametrize("recovery", [False, True])
+def test_fake_provider_fixes_add(tmp_path, recovery):
     if not shutil.which("docker"):
         pytest.skip("Docker CLI is not installed")
     try:
@@ -34,16 +35,38 @@ def test_fake_provider_fixes_add(tmp_path):
     diagnosis = {"root_cause": "add subtracts instead of adding", "affected_files": ["calc.py"], "explanation": "add returns a - b, so add(2, 3) is -1 instead of 5.", "proposed_fix": "Change return a - b to return a + b in calc.py."}
     diff = json.dumps({"edits": [{"path": "calc.py", "old": "    return a - b", "new": "    return a + b"}]})
     fake_file = tmp_path / "fake_response.txt"
-    fake_file.write_text(json.dumps(diagnosis) + "\n---BUGBOT---\n" + diff)
+    replies = [json.dumps(diagnosis)]
+    if recovery:
+        replies.append(
+            "FILE: calc.py\n<<<<<<< SEARCH\n    return a - b\n=======\n"
+            "    return 0\n>>>>>>> REPLACE\nFILE: calc.py\n<<<<<<< SEARCH\n    return 0"
+        )
+        replies.append(json.dumps({"edits": [
+            {"path": "calc.py", "old": "    return a - b", "new": "    return a * b"},
+        ]}))
+    replies.append(diff)
+    fake_file.write_text("\n---BUGBOT---\n".join(replies), encoding="utf-8")
     env = os.environ.copy()
     env.pop("NVIDIA_MODEL", None)
     env.pop("NVIDIA_API_KEY", None)
+    env["BUGBOT_MAX_ATTEMPTS"] = "3"
     env.update({"BUGBOT_MODEL_PROVIDER": "fake", "BUGBOT_FAKE_RESPONSE_FILE": str(fake_file), "BUGBOT_WORKSPACE_ROOT": str(tmp_path / "ws")})
     result = subprocess.run([sys.executable, "-m", "bugbot.cli", "run", str(repo), "add is wrong", "--test-command", "python3 -m unittest -v", "--expected-failure", "AssertionError", "--image", "python:3.12-slim"], capture_output=True, text=True, env=env, timeout=300)
     assert result.returncode == 0, result.stdout + result.stderr
     data = json.loads(result.stdout)
     assert data["status"] == "completed"
-    assert data["attempts"] == 1, data
+    assert data["attempts"] == (3 if recovery else 1), data
+    if recovery:
+        from pathlib import Path
+
+        events = [
+            json.loads(line)
+            for line in (tmp_path / "ws" / "runs-state" / data["run_id"] / "events.jsonl")
+            .read_text(encoding="utf-8").splitlines()
+        ]
+        assert any(event["kind"] == "edit_rejected"
+                   and event["data"]["cause"] == "incomplete_block" for event in events)
+        assert "return a + b" in (Path(data["workspace"]) / "calc.py").read_text()
 
 def test_prepare_uses_disposable_source_and_keeps_installed_dependencies(tmp_path):
     from uuid import uuid4

@@ -41,7 +41,7 @@ def _windows(content: str, words: set[str], budget: int,
     matches = []
     for i, line in enumerate(lines):
         tokens = set(re.findall(r"[A-Za-z_]\w*", line))
-        score = 20 * (i in anchors) + 6 * len(tokens & symbols)
+        score = 100 * (i in anchors) + 6 * len(tokens & symbols)
         score += len({token.lower() for token in tokens} & words)
         if score:
             matches.append((-score, i))
@@ -74,7 +74,8 @@ def _windows(content: str, words: set[str], budget: int,
 
 def select_evidence(files: dict[str, str], description: str,
                     budget_chars: int = 48000, per_file_chars: int = 12000,
-                    max_files: int = 15, failure_output: str = "") -> dict[str, str]:
+                    max_files: int = 15, failure_output: str = "",
+                    *, preferred_paths: tuple[str, ...] = ()) -> dict[str, str]:
     words = _keywords(description) | _keywords(failure_output)
     tb_paths = _traceback_paths(failure_output)
     imported = _imported_modules(files)
@@ -112,7 +113,11 @@ def select_evidence(files: dict[str, str], description: str,
             s += 2
         return (-s, path)
 
-    ranked = sorted(files.items(), key=score)[:max_files]
+    priorities = {path: index for index, path in enumerate(preferred_paths)}
+    ranked = sorted(
+        files.items(),
+        key=lambda item: (priorities.get(item[0], len(priorities)), *score(item)),
+    )[:max_files]
     evidence, used = {}, 0
     for path, content in ranked:
         if used >= budget_chars:
@@ -128,3 +133,37 @@ def select_evidence(files: dict[str, str], description: str,
         evidence[path] = piece
         used += len(piece)
     return evidence
+
+
+
+def select_retry_evidence(files: dict[str, str], description: str,
+                          budget_chars: int, *, failure_output: str,
+                          attempted_paths=(), diagnosis_paths=(), test_paths=()) -> dict[str, str]:
+    """Prioritize the attempted source and failing tests in a bounded retry prompt."""
+    def existing(paths, limit):
+        output = []
+        for path in paths:
+            if not isinstance(path, str):
+                continue
+            normalized = path.replace("\\", "/").casefold().removeprefix("./")
+            candidates = [key for key in files
+                          if normalized == key.casefold() or normalized.endswith("/" + key.casefold())]
+            if len(candidates) == 1 and candidates[0] not in output:
+                output.append(candidates[0])
+            if len(output) == limit:
+                break
+        return output
+
+    failed = re.findall(
+        r"^(?:FAILED[ \t]+|SUBFAILED\([^\r\n]*\)[ \t]*(?:\r?\n)?[ \t]*)([^:\r\n]+)::",
+        failure_output, re.MULTILINE,
+    )
+    traced = existing(sorted(_traceback_paths(failure_output)), 2)
+    tests = existing((*failed, *test_paths), 2)
+    attempted = existing(attempted_paths, 2)
+    diagnosed = existing(diagnosis_paths, 2)
+    preferred = tuple(dict.fromkeys([*attempted, *tests, *diagnosed, *traced]))
+    total = min(budget_chars, 18000)
+    per_file = min(4500, max(1, total // max(1, min(len(preferred), 4))))
+    return select_evidence(files, description, total, per_file, max_files=8,
+                           failure_output=failure_output, preferred_paths=preferred)

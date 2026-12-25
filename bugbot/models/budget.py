@@ -7,7 +7,7 @@ meaningful and comparable across models. Shadow prices are estimates,
 not billed amounts; update them when a paid host is chosen.
 """
 
-from bugbot.core.errors import ModelError
+from bugbot.core.errors import BudgetExceededError
 
 # model -> (input_usd_per_1m, output_usd_per_1m, source note)
 PRICES = {
@@ -50,7 +50,7 @@ class Budget:
         """Return the reserved worst-case cost, or raise before spending."""
         reserved = estimate_cost_usd(self.model, prompt_chars, max_output_tokens if max_output_tokens is not None else self.max_output_tokens)
         if self.spent_usd + reserved > self.max_cost_usd:
-            raise ModelError(
+            raise BudgetExceededError(
                 f"Budget exceeded: spent ${self.spent_usd:.4f}, "
                 f"next call may cost ${reserved:.4f}, cap ${self.max_cost_usd:.2f}."
             )

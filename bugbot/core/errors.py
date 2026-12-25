@@ -29,5 +29,5 @@ class ValidationError(BugBotError):
     """Bug reproduction or fix verification failure."""
 
 
-class BudgetExceededError(BugBotError):
+class BudgetExceededError(ModelError):
     """Run exceeded its configured cost budget."""

@@ -5,7 +5,7 @@ import time
 from uuid import uuid4
 
 from bugbot.agents.agents import Fixer, Planner, Reproducer, Reviewer
-from bugbot.core.errors import BugBotError, PatchError
+from bugbot.core.errors import BudgetExceededError, BugBotError, PatchError
 from bugbot.core.state import RunLifecycle, RunState
 from bugbot.execution.sandbox import (
     prepare_image,
@@ -14,8 +14,8 @@ from bugbot.execution.sandbox import (
 )
 from bugbot.github.pull_requests import publish_pull_request
 from bugbot.models.gateway import create_gateway
-from bugbot.patches.edit import apply_edits
-from bugbot.repository.context import select_evidence
+from bugbot.patches.edit import EditFormatError, EditTargetError, apply_edits
+from bugbot.repository.context import select_evidence, select_retry_evidence
 from bugbot.repository.inspector import inspect_repository
 from bugbot.repository.language import detect_languages
 from bugbot.repository.manager import clone_repository
@@ -148,6 +148,15 @@ class Orchestrator:
             mark_phase("planner_s")
 
             last_error = "All patch attempts failed."
+            latest_failure = baseline_tail
+            edit_format = "blocks"
+
+            def refresh_evidence(paths):
+                return select_retry_evidence(
+                    candidates, description, self.settings.prompt_budget_chars,
+                    failure_output=latest_failure, attempted_paths=paths,
+                    diagnosis_paths=diagnosis.affected_files, test_paths=test_files or (),
+                )
 
             for attempt in range(1, self.settings.max_attempts + 1):
                 # A failed fixer/reviewer/edit attempt leaves the lifecycle
@@ -156,23 +165,36 @@ class Orchestrator:
                 if lifecycle.state is not RunState.PATCHING:
                     lifecycle.transition(RunState.PATCHING)
 
-                feedback = "Failing test output:\n" + baseline_tail
+                feedback = "Latest failing test output:\n" + latest_failure
                 if attempt > 1:
-                    feedback += "\nPrevious attempt:\n" + last_error
+                    feedback += "\nPrevious attempt rejected:\n" + last_error[:1800]
+                edits = []
                 try:
                     edits = Fixer().fix(self.gateway, description, diagnosis,
-                                        evidence, feedback=feedback)
+                                        evidence, feedback=feedback, edit_format=edit_format)
                     review = Reviewer().review(edits, diagnosis)
                     if not review.accepted:
                         raise PatchError(f"Reviewer rejected edits: {review.reason}")
                     changed = apply_edits(repository, edits, protected_paths=test_files or (),
                                           source_paths=source_paths)
-                except (PatchError, BugBotError) as exc:
+                except BudgetExceededError:
+                    raise
+                except BugBotError as exc:
                     last_error = str(exc)
+                    attempted = [edit["path"] for edit in edits]
+                    if isinstance(exc, EditFormatError):
+                        if exc.path:
+                            attempted.append(exc.path)
+                        edit_format = "json" if edit_format == "blocks" else "blocks"
+                    elif isinstance(exc, EditTargetError):
+                        attempted.extend(exc.candidates)
+                    state_store.event("edit_rejected", {
+                        "attempt": attempt,
+                        "cause": exc.code if isinstance(exc, EditFormatError) else type(exc).__name__,
+                    })
                     if attempt == self.settings.max_attempts:
-                        raise BugBotError(last_error) from exc
-                    evidence = select_evidence(candidates, description, self.settings.prompt_budget_chars,
-                                               failure_output=baseline_tail + "\n" + last_error)
+                        raise
+                    evidence = refresh_evidence(attempted)
                     continue
                 applied_patch = changed
 
@@ -209,16 +231,17 @@ class Orchestrator:
                     self.store.save(record)
                     return {"run_id": run_id, **record}
 
-                last_error = verification.reason + "\nPost-fix test output (tail):\n" + ((after_fix.stdout or "") + (after_fix.stderr or ""))[-4000:]
-                subprocess.run(["git", "checkout", "--", *applied_patch],
-                               cwd=repository, capture_output=True, timeout=60)
+                latest_failure = ((after_fix.stdout or "") + (after_fix.stderr or ""))[-4000:]
+                last_error = verification.reason
+                attempted = applied_patch
+                subprocess.run(["git", "checkout", "--", *attempted],
+                               cwd=repository, capture_output=True, timeout=60, check=True)
                 applied_patch = None
 
                 if attempt == self.settings.max_attempts:
-                    raise BugBotError(last_error)
+                    raise BugBotError(last_error + "\\nPost-fix test output (tail):\\n" + latest_failure)
 
-                evidence = select_evidence(candidates, description, self.settings.prompt_budget_chars,
-                                           failure_output=baseline_tail + "\n" + last_error)
+                evidence = refresh_evidence(attempted)
 
             raise BugBotError(last_error)
 

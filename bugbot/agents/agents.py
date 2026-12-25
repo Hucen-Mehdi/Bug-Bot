@@ -65,7 +65,7 @@ class Reproducer:
 
 class Fixer:
     def fix(self, gateway, description, diagnosis: Diagnosis, evidence,
-            feedback: str = "") -> list[dict]:
+            feedback: str = "", *, edit_format: str = "blocks") -> list[dict]:
         return generate_edits(
             gateway, description,
             json.dumps({
@@ -74,7 +74,7 @@ class Fixer:
                 "explanation": diagnosis.explanation,
                 "proposed_fix": diagnosis.proposed_fix,
             }),
-            evidence, feedback=feedback,
+            evidence, feedback=feedback, edit_format=edit_format,
         )
 
 
