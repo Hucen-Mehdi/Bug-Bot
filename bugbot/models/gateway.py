@@ -1,8 +1,9 @@
 """Provider-independent interface for language models."""
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
+import inspect
 import time
 
 from bugbot.core.config import Settings
@@ -25,12 +26,23 @@ class ModelProvider(Protocol):
         """Generate a response from a prompt."""
 
 
+@runtime_checkable
+class _VariableOutputProvider(Protocol):
+    def output_cap(self, attempt: int) -> int: ...
+
+
 RETRYABLE = ("timed out", "empty content", "truncated", "request failed", "HTTP 429", "HTTP 5")
 
 
 class ModelGateway:
     def __init__(self, provider: ModelProvider, retries: int = 2, backoff_s: float = 1.0, budget: Budget | None = None):
         self._provider = provider
+        try:
+            inspect.signature(provider.complete).bind("prompt", attempt=1)
+        except (TypeError, ValueError):
+            self._accepts_attempt = False
+        else:
+            self._accepts_attempt = True
         self.retries = retries
         self.backoff_s = backoff_s
         self.call_log = []
@@ -42,6 +54,8 @@ class ModelGateway:
         self.usage_incomplete = False
 
     def reset_usage(self):
+        if self.budget:
+            self.budget.spent_usd = 0.0
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.total_tokens = 0
@@ -53,15 +67,20 @@ class ModelGateway:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt must be a non-empty string.")
 
-        reserved = self.budget.reserve(len(prompt)) if self.budget else 0.0
         attempt = 0
         while True:
             attempt += 1
+            reserved = 0.0
+            if self.budget:
+                output_cap = self.budget.max_output_tokens
+                if isinstance(self._provider, _VariableOutputProvider):
+                    output_cap = self._provider.output_cap(attempt)
+                reserved = self.budget.reserve(len(prompt.encode("utf-8")), output_cap)
             started = time.monotonic()
             try:
-                try:
+                if self._accepts_attempt:
                     response = self._provider.complete(prompt, attempt=attempt)
-                except TypeError:
+                else:
                     response = self._provider.complete(prompt)
             except ModelError as exc:
                 self.requests += 1
@@ -74,7 +93,6 @@ class ModelGateway:
                     self.budget.charge(reserved)
                 if attempt > self.retries or not any(k in str(exc) for k in RETRYABLE):
                     raise
-                reserved = self.budget.reserve(len(prompt)) if self.budget else 0.0
                 time.sleep(self.backoff_s * (2 ** (attempt - 1)))
                 continue
             break
@@ -83,7 +101,7 @@ class ModelGateway:
             self.budget.charge(reserved, response.prompt_tokens, response.completion_tokens)
         self.call_log.append({"attempt": attempt, "ok": True, "error": None,
             "duration_s": round(time.monotonic() - started, 3),
-            "prompt_chars": len(prompt), "content": response.content,
+            "prompt_chars": len(prompt), "response_chars": len(response.content),
             "finish_reason": response.finish_reason,
             "total_tokens": response.total_tokens})
 

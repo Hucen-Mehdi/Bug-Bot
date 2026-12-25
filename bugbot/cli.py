@@ -130,7 +130,6 @@ def main(argv=None) -> int:
             from bugbot.bench import load_tasks, run_bench, select_tasks
             os.environ.setdefault("BUGBOT_MAX_ATTEMPTS", "3")
             os.environ.setdefault("BUGBOT_REQUEST_TIMEOUT", "60")
-            os.environ.setdefault("BUGBOT_REQUEST_TIMEOUT", "120")
             os.environ.setdefault("BUGBOT_MODEL_MAX_TOKENS", "10000")
             settings = Settings.from_env()
             tasks = select_tasks(

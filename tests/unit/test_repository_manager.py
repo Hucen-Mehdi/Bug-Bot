@@ -24,7 +24,7 @@ class RepositoryManagerTests(unittest.TestCase):
             result = clone_repository(
                 "https://github.com/example/project.git", Path(temp)
             )
-            self.assertEqual(result, Path(temp) / "project")
+            self.assertEqual(result, (Path(temp) / "project").resolve())
             run.assert_called_once()
 
     @patch("bugbot.repository.manager.subprocess.run")

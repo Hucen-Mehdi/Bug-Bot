@@ -76,3 +76,12 @@ def test_parse_edits_tolerant():
     from bugbot.patches.edit import parse_edits
     assert parse_edits('```json\n{"edits":[{"file":"a.py","search":"x","replace":"y",}]}\n```')[0]["path"] == "a.py"
     assert parse_edits('Here: [{"path":"b.py","old":"1","new":"2"}] done')[0]["new"] == "2"
+
+
+def test_benchmark_description_ignores_legacy_commit_subject():
+    from bugbot.bench import benchmark_description
+
+    task = {"title": "fix by rewriting the implementation", "test_files": ["tests/test_api.py"]}
+    assert benchmark_description(task) == "Investigate the failing tests in tests/test_api.py."
+    task["pre_fix_description"] = "The API returns an invalid status."
+    assert benchmark_description(task) == task["pre_fix_description"]

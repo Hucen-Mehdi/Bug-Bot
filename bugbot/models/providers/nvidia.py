@@ -30,8 +30,11 @@ class NvidiaProvider:
                 timeout=self._timeout,
                 stream=True,
             )
-            response.raise_for_status()
-            data = self._read_stream(response)
+            try:
+                response.raise_for_status()
+                data = self._read_stream(response)
+            finally:
+                response.close()
         except requests.Timeout as exc:
             raise ModelError("Model request timed out.") from exc
         except requests.HTTPError as exc:
@@ -87,13 +90,16 @@ class NvidiaProvider:
         )
 
 
+    def output_cap(self, attempt: int) -> int:
+        return self._max_tokens * (2 if attempt > 1 else 1)
+
     def _payload(self, prompt, attempt):
         payload = {
             "model": self._model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.2,
             # On retry after empty/length, change parameters: more room.
-            "max_tokens": self._max_tokens * (2 if attempt > 1 else 1),
+            "max_tokens": self.output_cap(attempt),
             "stream": True,
             "stream_options": {"include_usage": True},
         }

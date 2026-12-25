@@ -9,10 +9,11 @@ from bugbot.patches.apply import apply_patch
 
 class PatchApplyTests(unittest.TestCase):
     def create_repo(self, root):
-        subprocess.run(["git", "init", str(root)], check=True, capture_output=True)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=root, check=True)
         subprocess.run(["git", "-C", str(root), "config", "user.email", "test@example.com"], check=True)
         subprocess.run(["git", "-C", str(root), "config", "user.name", "Test"], check=True)
-        (root / "app.py").write_text("value = 1\n")
+        (root / "app.py").write_bytes(b"value = 1\n")
         subprocess.run(["git", "-C", str(root), "add", "."], check=True)
         subprocess.run(["git", "-C", str(root), "commit", "-m", "initial"], check=True, capture_output=True)
 

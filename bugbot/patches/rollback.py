@@ -18,18 +18,16 @@ def rollback_patch(repository: Path, patch: str) -> list[str]:
     try:
         subprocess.run(
             ["git", "-C", str(repository), "apply", "--reverse", "--check", "-"],
-            input=patch,
+            input=patch.encode("utf-8"),
             capture_output=True,
-            text=True,
             check=True,
             timeout=30,
         )
 
         subprocess.run(
             ["git", "-C", str(repository), "apply", "--reverse", "-"],
-            input=patch,
+            input=patch.encode("utf-8"),
             capture_output=True,
-            text=True,
             check=True,
             timeout=30,
         )

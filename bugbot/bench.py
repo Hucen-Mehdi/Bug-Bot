@@ -69,6 +69,14 @@ def summarise(rows: list[dict]) -> dict:
     }
 
 
+def benchmark_description(task: dict) -> str:
+    """Prefer a curated pre-fix description; legacy titles are commit subjects."""
+    if task.get("pre_fix_description"):
+        return task["pre_fix_description"]
+    paths = ", ".join(task.get("test_files") or [])
+    return f"Investigate the failing tests in {paths}." if paths else "Investigate the failing test suite."
+
+
 def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path) -> dict:
     """Run tasks, appending one JSON row each; skip already-done tasks."""
     done = set()
@@ -87,7 +95,7 @@ def run_bench(orchestrator_factory, tasks: list[dict], results_path: Path) -> di
         orchestrator = orchestrator_factory()
         try:
             record = orchestrator.run(
-                task["repo"], task.get("title", task["id"]),
+                task["repo"], benchmark_description(task),
                 task["test"], task.get("image", "python:3.12-slim"),
                 expected_failure=task.get("expect_in_failure", "FAILED"),
                 setup_command=task.get("setup"),

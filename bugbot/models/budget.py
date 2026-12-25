@@ -26,7 +26,7 @@ def price_for(model: str):
 def estimate_cost_usd(model: str, prompt_chars: int, max_output_tokens: int) -> float:
     """Worst-case cost of one call, reserved before the call is made."""
     in_price, out_price, _ = price_for(model)
-    input_tokens = max(1, prompt_chars // 4)
+    input_tokens = max(1, prompt_chars) + 256  # UTF-8 bytes plus chat framing
     return (input_tokens * in_price + max_output_tokens * out_price) / 1_000_000
 
 
@@ -46,9 +46,9 @@ class Budget:
         self.max_output_tokens = max_output_tokens
         self.spent_usd = 0.0
 
-    def reserve(self, prompt_chars: int) -> float:
+    def reserve(self, prompt_chars: int, max_output_tokens: int | None = None) -> float:
         """Return the reserved worst-case cost, or raise before spending."""
-        reserved = estimate_cost_usd(self.model, prompt_chars, self.max_output_tokens)
+        reserved = estimate_cost_usd(self.model, prompt_chars, max_output_tokens if max_output_tokens is not None else self.max_output_tokens)
         if self.spent_usd + reserved > self.max_cost_usd:
             raise ModelError(
                 f"Budget exceeded: spent ${self.spent_usd:.4f}, "

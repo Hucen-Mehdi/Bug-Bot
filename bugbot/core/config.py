@@ -80,8 +80,8 @@ class Settings:
             raise ConfigurationError("Model API base URL must use HTTPS.")
         if not 1 <= self.max_attempts <= 10:
             raise ConfigurationError("BUGBOT_MAX_ATTEMPTS must be 1-10.")
-        if self.max_cost_usd <= 0:
-            raise ConfigurationError("BUGBOT_MAX_COST_USD must be positive.")
+        if not 0 < self.max_cost_usd <= 2:
+            raise ConfigurationError("BUGBOT_MAX_COST_USD must be greater than zero and at most 2.")
         if self.request_timeout_s <= 0:
             raise ConfigurationError("BUGBOT_REQUEST_TIMEOUT must be positive.")
         if self.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:

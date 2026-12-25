@@ -206,3 +206,29 @@ class BudgetTests(unittest.TestCase):
         from bugbot.models.budget import Budget
         b = Budget(2.0, "fake", 16000)
         self.assertEqual(b.charge(1.0, 100, 100), 0.0)
+
+
+def test_provider_type_error_is_not_retried():
+    provider = Mock()
+    provider.complete.side_effect = TypeError("provider bug")
+    with unittest.TestCase().assertRaisesRegex(TypeError, "provider bug"):
+        ModelGateway(provider).complete("prompt")
+    provider.complete.assert_called_once()
+
+
+def test_expanded_retry_does_not_exceed_budget():
+    from bugbot.models.budget import Budget, estimate_cost_usd
+
+    config = settings()
+    provider = NvidiaProvider(config)
+    model = config.model
+    first = estimate_cost_usd(model, 6, provider.output_cap(1))
+    budget = Budget(first * 2, model, provider.output_cap(1))
+    gateway = ModelGateway(provider, budget=budget, backoff_s=0)
+    with patch.object(provider, "complete", side_effect=ModelError("Model request timed out.")) as complete:
+        with unittest.TestCase().assertRaisesRegex(ModelError, "Budget exceeded"):
+            gateway.complete("prompt")
+        complete.assert_called_once()
+    assert budget.spent_usd == first
+    gateway.reset_usage()
+    assert budget.spent_usd == 0

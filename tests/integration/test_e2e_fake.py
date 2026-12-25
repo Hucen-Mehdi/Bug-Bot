@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -11,7 +12,14 @@ def run_git(repo, *args):
 
 
 def test_fake_provider_fixes_add(tmp_path):
-    docker = subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not shutil.which("docker"):
+        pytest.skip("Docker CLI is not installed")
+    try:
+        docker = subprocess.run(
+            ["docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10
+        )
+    except subprocess.TimeoutExpired:
+        pytest.skip("Docker daemon did not respond")
     if docker.returncode != 0:
         pytest.skip("Docker is not available")
     repo = tmp_path / "repo"

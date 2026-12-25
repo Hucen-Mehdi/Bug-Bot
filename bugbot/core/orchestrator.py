@@ -180,7 +180,7 @@ class Orchestrator:
                         try:
                             branch = "bugbot/" + uuid4().hex[:12]
                             title = "Fix: " + " ".join(description.split())[:100]
-                            body = "This pull request was produced by an autonomous agent I built. Please tell me if you would rather not receive such contributions.\n\n" + description + "\n\nLanguages: " + (", ".join(record.get("languages", [])) or "unknown") + "\nTests: " + test_command + "\n"
+                            body = "This pull request was produced by an autonomous agent I built. Please tell me if you would rather not receive such contributions.\n\n" + description + "\n\nLanguages: " + (", ".join(record.get("languages", [])) or "unknown") + "\nTests: " + repr(test_command) + "\n"
                             for cmd in (["git", "checkout", "-b", branch], ["git", "add", "--", *applied_patch], ["git", "-c", "user.name=Bug-Bot", "-c", "user.email=bugbot@localhost", "commit", "-m", title]):
                                 subprocess.run(cmd, cwd=repository, check=True, capture_output=True, text=True, timeout=120)
                             record["pull_request_url"] = publish_pull_request(repository, repo_url, branch, title, body, base=pr_base)

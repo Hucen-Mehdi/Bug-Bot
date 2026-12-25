@@ -40,7 +40,7 @@ def run_in_sandbox(
         "--cpus", "2",
         "--pids-limit", "256",
         "--cap-drop", "ALL",
-        "--user", f"{os.getuid()}:{os.getgid()}",
+        "--user", f"{os.getuid() or 65534}:{os.getgid() or 65534}" if os.name == "posix" else "65534:65534",
         "--security-opt", "no-new-privileges",
         "--read-only",
         "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",

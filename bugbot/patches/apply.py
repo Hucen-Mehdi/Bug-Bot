@@ -18,23 +18,22 @@ def apply_patch(repository: Path, patch: str) -> list[str]:
     try:
         subprocess.run(
             ["git", "-C", str(repository), "apply", "--check", "-"],
-            input=patch,
+            input=patch.encode("utf-8"),
             capture_output=True,
-            text=True,
             check=True,
             timeout=30,
         )
 
         subprocess.run(
             ["git", "-C", str(repository), "apply", "-"],
-            input=patch,
+            input=patch.encode("utf-8"),
             capture_output=True,
-            text=True,
             check=True,
             timeout=30,
         )
     except subprocess.CalledProcessError as exc:
-        raise PatchError(f"Git rejected the patch: {exc.stderr.strip()}") from exc
+        details = exc.stderr.decode("utf-8", errors="replace").strip()
+        raise PatchError(f"Git rejected the patch: {details}") from exc
     except subprocess.TimeoutExpired as exc:
         raise PatchError("Patch application timed out.") from exc
     except OSError as exc:
