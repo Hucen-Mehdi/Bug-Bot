@@ -354,14 +354,34 @@ def _find_line_match(text: str, old: str, path: str) -> tuple[int, int]:
         return hits[0]
     if hits:
         raise PatchError(f"Old text matches multiple places in {path}. Include more context.")
-    anchor = anchors[0] if anchors else _hint_line(lines, old)
+    anchor = _best_source_anchor(trimmed, query, anchors) if anchors else _hint_line(lines, old)
     hint = ""
     if anchor is not None:
         start = max(0, anchor - 2)
-        stop = min(len(lines), start + 5)
-        snippet = "\n".join(lines[start:stop])[:500]
-        hint = f"\nNearby source, lines {start + 1}-{stop}:\n{snippet}"
+        excerpt = []
+        remaining = 1100
+        for line in lines[start:anchor + min(20, max(6, len(query) + 2))]:
+            if len(line) + 1 > remaining:
+                break
+            excerpt.append(line)
+            remaining -= len(line) + 1
+        if excerpt:
+            snippet = "\n".join(excerpt)
+            hint = (f"\nNearby source, lines {start + 1}-{start + len(excerpt)}:\n{snippet}"
+                    "\nUse the smallest unique SEARCH span copied from these current lines.")
     raise EditTargetError(path, f"Old text not found in {path}. Copy the current source exactly.{hint}")
+
+
+def _best_source_anchor(lines: list[str], query: list[str], anchors: list[int]) -> int | None:
+    """Rank exact first-line anchors for diagnostics only."""
+    ranked = sorted(
+        ((sum(actual == expected for actual, expected in zip(lines[i:i + len(query)], query)), i)
+         for i in anchors),
+        reverse=True,
+    )
+    if len(ranked) > 1 and ranked[0][0] == ranked[1][0]:
+        return None
+    return ranked[0][1]
 
 
 def _hint_line(lines: list[str], search: str) -> int | None:

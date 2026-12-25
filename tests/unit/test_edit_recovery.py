@@ -142,3 +142,24 @@ def test_duplicate_edit_fingerprint_ignores_line_ending_spelling():
     one = [{"path": "app.py", "old": "a\r\nb", "new": "c\r\nd"}]
     two = [{"new": "c\nd", "old": "a\nb", "path": "app.py"}]
     assert _edit_fingerprint(one) == _edit_fingerprint(two)
+
+
+def test_stale_multiline_search_shows_best_current_span_without_applying(tmp_path):
+    path = tmp_path / "app.py"
+    original = (
+        "def first():\n    begin()\n    unrelated()\n"
+        "def second():\n    begin()\n    keep_context()\n"
+        + "".join(f"    actual_step_{i}()\n" for i in range(12))
+        + "    end()\n"
+    )
+    path.write_bytes(original.encode())
+    old = "    begin()\n    keep_context()\n" + "".join(
+        f"    speculative_step_{i}()\n" for i in range(12)
+    ) + "    end()"
+    with pytest.raises(EditTargetError, match="Nearby source") as caught:
+        apply_edits(tmp_path, [{"path": "app.py", "old": old, "new": "    return 1"}])
+    feedback = str(caught.value)
+    assert "actual_step_11()" in feedback
+    assert "def first():" not in feedback
+    assert "smallest unique SEARCH span" in feedback
+    assert path.read_bytes() == original.encode()
