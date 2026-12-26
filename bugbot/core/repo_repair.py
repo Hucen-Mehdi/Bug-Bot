@@ -68,7 +68,10 @@ def _settings(settings):
         tool_repair=True,
         model_retries=0,
         max_cost_usd=min(settings.max_cost_usd, 2.0),
-        request_timeout_s=min(240 if settings.provider == "local" else 90, settings.request_timeout_s),
+        request_timeout_s=min(
+            (480 if settings.local_thinking else 240) if settings.provider == "local" else 90,
+            settings.request_timeout_s,
+        ),
     )
 
 
@@ -117,6 +120,8 @@ def _summary(folder, state):
             "incomplete",
         )
     }
+    if state.get("provider") == "local":
+        report["local_thinking"] = state.get("local_thinking", False)
     report["runtime"] = {
         k: v for k, v in state.get("runtime", {}).items() if k not in {"rows", "suite", "links"}
     }
@@ -197,6 +202,8 @@ def _run(folder, settings, log):
         prompt_budget_chars=state["context"],
         max_attempts=state["attempts"],
     )
+    if settings.provider == "local" and settings.local_thinking != state.get("local_thinking", False):
+        raise BugBotError("Resume requires the original local thinking setting.")
     gateway = create_gateway(settings)
     if settings.provider == "fake":
         gateway._provider.i = state["requests"]
@@ -323,6 +330,7 @@ def begin_repair(
         log.state.update(
             status="ready",
             investigation=True,
+            local_thinking=settings.local_thinking,
             allow_fallback=settings.nemotron_fallback,
             name=root.name,
             commit=commit,

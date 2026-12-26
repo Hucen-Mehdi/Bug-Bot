@@ -76,3 +76,20 @@ def test_local_repair_schema_and_cache(local):
     assert "reason" in tools["edit"]["required"]
     assert tools["edit"]["properties"]["reason"]["minLength"] == 1
     assert _repair_options("hello") == ("hello", {})
+
+
+def test_local_thinking_opt_in(local, monkeypatch, tmp_path):
+    assert not local.local_thinking
+    monkeypatch.setenv("BUGBOT_LOCAL_THINKING", "1")
+    monkeypatch.setenv("BUGBOT_REQUEST_TIMEOUT", "465")
+    cfg = _settings(Settings.from_env(tmp_path / "no.env"))
+    gateway = create_gateway(cfg)
+    post = gateway._provider.session.post = Mock()
+    post.return_value.status_code = 200
+    post.return_value.json.return_value = {
+        "choices": [{"message": {"content": "answer", "reasoning_content": "private"},
+                     "finish_reason": "stop"}]
+    }
+    assert gateway.complete("hello").content == "answer"
+    assert post.call_args.kwargs["json"]["chat_template_kwargs"]["enable_thinking"]
+    assert post.call_args.kwargs["timeout"] == 465

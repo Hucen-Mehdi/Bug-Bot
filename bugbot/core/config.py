@@ -30,6 +30,7 @@ class Settings:
     fake_response_file: str = ""
     tool_repair: bool = False
     nemotron_fallback: bool = False
+    local_thinking: bool = False
 
     @classmethod
     def from_env(cls, env_file=None) -> "Settings":
@@ -41,6 +42,7 @@ class Settings:
             provider = os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower()
             local = provider == "local"
             settings = cls(
+                local_thinking=local and os.getenv("BUGBOT_LOCAL_THINKING") == "1",
                 nemotron_fallback=not local and os.getenv("BUGBOT_NEMOTRON_FALLBACK", "0") == "1",
                 tool_repair=os.getenv("BUGBOT_TOOL_REPAIR", "0") == "1",
                 provider=provider,

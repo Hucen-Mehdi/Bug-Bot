@@ -1,5 +1,7 @@
 """Local llama.cpp chat adapter with no credentials or cloud dispatch."""
 
+import logging
+
 import requests
 
 from bugbot.core.errors import ModelError
@@ -62,7 +64,7 @@ class LocalProvider:
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0,
                     "max_tokens": cfg.model_max_tokens,
-                    "chat_template_kwargs": {"enable_thinking": False},
+                    "chat_template_kwargs": {"enable_thinking": cfg.local_thinking},
                 },
                 timeout=min(seconds, cfg.request_timeout_s),
                 allow_redirects=False,
@@ -71,6 +73,11 @@ class LocalProvider:
                 raise ModelError(f"Local server returned HTTP {response.status_code}.")
             data = response.json()
             choice = data["choices"][0]
+            if cfg.local_thinking:
+                reasoning = choice["message"].get("reasoning_content")
+                logging.getLogger(__name__).info(
+                    "Local response reasoning characters: %d", len(reasoning or "")
+                )
             content = choice["message"]["content"]
             if not isinstance(content, str) or not content.strip():
                 raise ModelError("Local model returned empty content.")
