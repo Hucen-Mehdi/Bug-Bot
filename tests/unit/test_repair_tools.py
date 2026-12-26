@@ -255,3 +255,54 @@ def test_only_infer_unambiguous_edit_in_repair_phase():
     for patch in ({"test": False}, {"other": True}, {"reason": ""}, {"edits": []}):
         with pytest.raises(PatchError):
             decode_calls(json.dumps({**args, **patch}), edit_only=True)
+
+
+def test_correction_replays_noop_and_failed_test(setup):
+    from unittest.mock import Mock
+    root, cfg, _ = setup
+    tools = RepairTools(root, {"module.py": "answer = 0\n"}, [], "wrong result", "",
+                        [], cfg, [], time.monotonic()+15)
+    tools.bound_investigation([])
+    gateway = Mock()
+    gateway.complete.side_effect = [Mock(content=json.dumps(c)) for c in (
+        read(), {"tool": "search", "query": "answer"}, edit("answer = 0"), edit("answer = 1"))]
+    tools.propose(gateway)
+    prompt = gateway.complete.call_args.args[0]
+    assert "No change" in prompt and "1|answer = 0" in prompt
+    tools.failed_test("FAILED test.py::test_regression - AssertionError: expected two")
+    correction = tools.prompt()
+    assert "test_regression" in correction and "answer = 1" in correction
+    assert "1|answer = 0" in correction and len(correction) <= tools.limit
+    assert (root / "module.py").read_bytes() == b"answer = 0\r\n"
+
+
+def test_single_external_test_flag_only_in_repair():
+    from bugbot.agents.tool_calls import decode_calls
+    raw = json.dumps(edit("answer = 2")) + ', "test": true}'
+    assert decode_calls(raw, edit_only=True) == [edit("answer = 2", test=True)]
+    with pytest.raises(PatchError):
+        decode_calls(raw)
+    for bad in (raw.replace("true", "false"), raw + '{"tool":"test"}'):
+        with pytest.raises(PatchError):
+            decode_calls(bad, edit_only=True)
+
+
+def test_header_only_edit_does_not_drop_a_suite():
+    from bugbot.agents.repair_tools import _python_header_end
+    code = "if enabled:\n    run()\nelse:\n    stop()\n"
+    assert _python_header_end(code, 1, 2, "if ready:  # condition") == 1
+    assert _python_header_end(code, 1, 2, "if ready: run()") == 2
+    assert _python_header_end(code, 1, 3, "if ready:") == 3
+    assert _python_header_end(code, 1, 2, "if ):") == 2
+
+
+def test_repair_feedback_includes_newly_broken_test(setup):
+    root, cfg, _ = setup
+    files = {"module.py": "answer = 0", "checks.py": "def test_other():\n    assert valid()"}
+    tools = RepairTools(root, files, ["checks.py"], "", "", [], cfg, [], time.monotonic()+10)
+    tools.edit_only = True
+    tools.last_edit = edit("answer = 1")
+    tools.correction_evidence("FAILED checks.py::test_other - AssertionError")
+    assert "assert valid()" in tools.correction
+    assert "1|answer = 0" in tools.correction
+    assert "answer = 1" in tools.correction

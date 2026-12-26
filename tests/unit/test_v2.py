@@ -332,3 +332,16 @@ def test_no_backup_for_permanent_errors(demo, monkeypatch, reason):
     monkeypatch.setattr(NvidiaProvider, "complete", lambda *a: pytest.fail("unexpected switch"))
     report = start(cfg)
     assert report["status"] == "failed" and report["requests"] == 1 and not report["fallback"]
+
+
+def test_super_vl_direct_answer_without_fallback(demo):
+    from bugbot.models.providers.nvidia import NvidiaProvider
+    cfg, _ = demo
+    cfg = replace(cfg, provider="nvidia", model=repair.SUPER_VL, api_key="test",
+                  base_url=repair.NVIDIA_URL)
+    direct = repair._settings(cfg)
+    payload = NvidiaProvider(direct)._payload("prompt", 1)
+    assert payload["chat_template_kwargs"] == {"enable_thinking": False}
+    assert direct.model_retries == 0 and repair._backup(direct) is None
+    with pytest.raises(BugBotError):
+        repair._settings(replace(cfg, base_url="https://example.org"))

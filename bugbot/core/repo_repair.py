@@ -29,6 +29,7 @@ from bugbot.repository.manager import clone_repository
 from bugbot.repository.scan import passed_tests, scan_checkout
 from bugbot.storage.journal import Paused, digest, journal
 
+SUPER_VL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 NEMOTRON = "nvidia/nemotron-3.5-lightning-30b-a3b"
 NVIDIA_URL = "https://integrate.api.nvidia.com/v1"
 
@@ -58,9 +59,9 @@ def _backup(settings):
 def _settings(settings):
     settings.validate()
     if settings.provider == "nvidia" and (
-        settings.model != NEMOTRON or settings.base_url != NVIDIA_URL
+        settings.model not in (NEMOTRON, SUPER_VL) or settings.base_url != NVIDIA_URL
     ):
-        raise BugBotError("V2 only supports Nemotron Lightning on the NVIDIA endpoint.")
+        raise BugBotError("V2 only supports Nemotron Lightning or Super VL 120B on the NVIDIA endpoint.")
     if not math.isfinite(settings.max_cost_usd) or not 1 <= settings.model_max_tokens <= 32768:
         raise BugBotError("Invalid V2 budget or output token limit.")
     return replace(

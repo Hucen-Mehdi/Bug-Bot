@@ -53,6 +53,13 @@ def decode_calls(raw, *, edit_only=False):
             else:
                 try:
                     call, end = _DECODER.raw_decode(text)
+                    # A trailing test=true flag outside a complete edit object
+                    # has one safe interpretation in the edit-only phase.
+                    if (edit_only and isinstance(call, dict) and call.get("tool") == "edit"
+                            and set(call) == {"tool", "reason", "edits"}
+                            and re.fullmatch(r'\s*,\s*"test"\s*:\s*true\s*}', text[end:])):
+                        call["test"] = True
+                        end = len(text)
                 except json.JSONDecodeError as exc:
                     # A stray closing quote after a numeric read bound.
                     if (not re.search(r'"(?:start|end)"\s*:\s*\d+$', text[:exc.pos])
@@ -65,6 +72,8 @@ def decode_calls(raw, *, edit_only=False):
                 text = text[end:]
             # The repair phase has exactly one permitted action. Some providers
             # emit only its arguments. Never infer a write during investigation.
+            if edit_only and isinstance(call, dict) and call.get("edits") == []:
+                raise PatchError("Empty edits. Supply a replacement using the numbered source already provided.")
             if (edit_only and isinstance(call, dict) and set(call) == {"edits", "reason", "test"}
                     and call["test"] is True and isinstance(call["reason"], str)
                     and call["reason"].strip() and isinstance(call["edits"], list) and call["edits"]):
