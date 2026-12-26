@@ -3,7 +3,9 @@ Usage: python simple_loop.py benchmarks/tasks/<id>.json [--model ID]
 Needs NVIDIA_API_KEY in the environment. Python standard library only.
 """
 import argparse, difflib, json, os, re, shutil, subprocess, tempfile, time, urllib.request, uuid
+from email.utils import parsedate_to_datetime
 from pathlib import Path
+from urllib.error import HTTPError
 
 URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 MAX_STEPS, MAX_SECONDS, MAX_USD = 40, 900, 2.0
@@ -73,12 +75,24 @@ def read_tree(root):
             and ".egg-info" not in p.as_posix()}
 
 
+def rate_limit_delay(error, fallback):
+    value = (error.headers or {}).get("Retry-After", "").strip()
+    if value.isascii() and value.isdecimal():
+        return int(value)
+    try:
+        return max(0, parsedate_to_datetime(value).timestamp() - time.time())
+    except (ValueError, TypeError, OverflowError, OSError):
+        return fallback
+
+
 def agent(model, task, box, log, price):
     """Run the loop inside container `box`. Returns (stop_reason, steps, tokens)."""
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": f"Failing test command:\n{task['test']}"}]
     start, tokens, failures = time.time(), 0, 0
-    for step in range(1, MAX_STEPS + 1):
+    step, backoff = 0, 60
+    while step < MAX_STEPS:
+        step += 1
         left = MAX_SECONDS - (time.time() - start)
         if left <= 0:
             return "time", step, tokens
@@ -88,6 +102,20 @@ def agent(model, task, box, log, price):
         try:
             reply, used = chat(model, messages, left)
         except Exception as exc:  # log it, wait, try again
+            if isinstance(exc, HTTPError) and exc.code == 429:
+                delay = rate_limit_delay(exc, backoff)
+                exc.close()
+                remaining = max(0, MAX_SECONDS - (time.time() - start))
+                wait = min(delay, remaining)
+                before = time.monotonic()
+                time.sleep(wait)
+                log({"step": step, "http_status": 429, "tokens": 0,
+                     "wait_seconds": time.monotonic() - before, "requested_wait": delay})
+                if wait >= remaining:
+                    return "time", step, tokens
+                backoff = min(backoff * 2, MAX_SECONDS)
+                step -= 1  # a rejected request did not produce a model turn
+                continue
             failures += 1
             log({"step": step, "api_error": repr(exc)})
             tokens += int(sent / 3) + 8000  # charge the worst case
@@ -95,19 +123,22 @@ def agent(model, task, box, log, price):
                 return "api_error", step, tokens
             time.sleep(10 * failures)
             continue
-        failures = 0
+        failures, backoff = 0, 60
         tokens += used or int((sent + len(reply)) / 3)
         found = re.search(r"```(?:bash|sh)\n(.*?)\n```", reply, re.S)
-        if not found:
+        verifying = not found and reply.strip().endswith("DONE")
+        if not found and not verifying:
             log({"step": step, "reply": reply})
-            if reply.strip().endswith("DONE"):
-                return "done", step, tokens
             messages += [{"role": "assistant", "content": reply or "(empty)"},
                          {"role": "user", "content": "Send one ```bash block, or DONE."}]
             continue
-        code, out = sh(["docker", "exec", box, "timeout", "120", "sh", "-c", found.group(1)], 130)
-        log({"step": step, "reply": reply, "exit": code, "output": clip(out)})
-        print(f"  step {step}: exit {code}: {found.group(1).splitlines()[0][:80]}", flush=True)
+        command = task["test"] if verifying else found.group(1)
+        code, out = sh(["docker", "exec", box, "timeout", "120", "sh", "-c", command], 130)
+        log({"step": step, "reply": reply, "exit": code, "output": clip(out),
+             "done_check": verifying})
+        print(f"  step {step}: exit {code}: {command.splitlines()[0][:80]}", flush=True)
+        if verifying and code == 0:
+            return "done", step, tokens
         messages += [{"role": "assistant", "content": reply},
                      {"role": "user", "content": f"exit {code}\n{clip(out)}"}]
         # keep the context small: shorten old outputs
