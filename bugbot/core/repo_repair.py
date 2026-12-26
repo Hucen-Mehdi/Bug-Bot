@@ -68,7 +68,7 @@ def _settings(settings):
         tool_repair=True,
         model_retries=0,
         max_cost_usd=min(settings.max_cost_usd, 2.0),
-        request_timeout_s=min(90, settings.request_timeout_s),
+        request_timeout_s=min(240 if settings.provider == "local" else 90, settings.request_timeout_s),
     )
 
 

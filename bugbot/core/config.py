@@ -38,17 +38,21 @@ class Settings:
         # and a missing .env file is not an error.
         load_dotenv(env_file)
         try:
+            provider = os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower()
+            local = provider == "local"
             settings = cls(
-                nemotron_fallback=os.getenv("BUGBOT_NEMOTRON_FALLBACK", "0") == "1",
+                nemotron_fallback=not local and os.getenv("BUGBOT_NEMOTRON_FALLBACK", "0") == "1",
                 tool_repair=os.getenv("BUGBOT_TOOL_REPAIR", "0") == "1",
-                provider=os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower(),
-                model=(os.getenv("GEMINI_MODEL", "gemini-helium").strip()
-                       if os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower() == "gemini"
+                provider=provider,
+                model=("qwen3-8b-q4_k_m" if local else
+                       os.getenv("GEMINI_MODEL", "gemini-helium").strip() if provider == "gemini"
                        else os.getenv("NVIDIA_MODEL", "").strip()),
-                api_key=(os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")) if os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower() == "gemini" else os.getenv("NVIDIA_API_KEY", "").strip(),
-                base_url=(os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
-                          if os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower() == "gemini"
-                          else os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")).rstrip("/"),
+                api_key=("" if local else
+                         (os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", ""))
+                         if provider == "gemini" else os.getenv("NVIDIA_API_KEY", "").strip()),
+                base_url=("http://127.0.0.1:18081/v1" if local else
+                          os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
+                          if provider == "gemini" else os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")).rstrip("/"),
                 max_attempts=int(os.getenv("BUGBOT_MAX_ATTEMPTS", "6")),
             model_max_tokens=int(os.getenv("BUGBOT_MODEL_MAX_TOKENS", "16000")),
             model_retries=int(os.getenv("BUGBOT_MODEL_RETRIES", "2")),
@@ -73,7 +77,7 @@ class Settings:
         return settings
 
     def validate(self) -> None:
-        if self.provider not in {"nvidia", "gemini", "fake"}:
+        if self.provider not in {"nvidia", "gemini", "fake", "local"}:
             raise ConfigurationError(
                 f"Unsupported model provider: {self.provider}"
             )
@@ -83,7 +87,10 @@ class Settings:
             raise ConfigurationError("NVIDIA_API_KEY is missing.")
         if self.provider == "gemini" and not self.api_key:
             raise ConfigurationError("GEMINI_API_KEY is missing.")
-        if not self.base_url.startswith("https://"):
+        if self.provider == "local":
+            if self.base_url != "http://127.0.0.1:18081/v1" or self.api_key or self.model != "qwen3-8b-q4_k_m":
+                raise ConfigurationError("Local Qwen requires the fixed loopback endpoint and no API key.")
+        elif not self.base_url.startswith("https://"):
             raise ConfigurationError("Model API base URL must use HTTPS.")
         if not 1 <= self.max_attempts <= 10:
             raise ConfigurationError("BUGBOT_MAX_ATTEMPTS must be 1-10.")

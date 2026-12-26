@@ -14,6 +14,7 @@ PRICES = {
     "nvidia/nemotron-3.5-lightning-30b-a3b": (0.20, 0.60, "shadow estimate"),
     "moonshotai/kimi-k3.1-pro": (0.60, 2.50, "shadow estimate"),
     "z-ai/glm-5.3-flash": (0.30, 1.20, "shadow estimate"),
+    "qwen3-8b-q4_k_m": (0.0, 0.0, "local inference, electricity excluded"),
     "fake": (0.0, 0.0, "test double, no cost"),
 }
 DEFAULT_PRICE = (1.00, 4.00, "conservative default for unknown models")

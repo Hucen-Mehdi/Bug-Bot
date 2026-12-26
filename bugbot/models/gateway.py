@@ -120,6 +120,11 @@ class ModelGateway:
 
 
 def create_gateway(settings: Settings) -> ModelGateway:
+    if settings.provider == "local":
+        from bugbot.models.providers.local import LocalProvider
+        settings.validate()
+        return ModelGateway(LocalProvider(settings), retries=0,
+                            budget=Budget(settings.max_cost_usd, settings.model, settings.model_max_tokens))
     if settings.provider == "fake":
         from bugbot.models.providers.fake import FakeProvider
         return ModelGateway(FakeProvider(settings), retries=settings.model_retries, budget=Budget(settings.max_cost_usd, "fake", settings.model_max_tokens))
