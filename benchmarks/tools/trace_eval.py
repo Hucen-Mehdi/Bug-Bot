@@ -9,13 +9,14 @@ from types import SimpleNamespace
 from bugbot.agents.repair_tools import RepairTools, visible
 from bugbot.bench import load_tasks
 from bugbot.execution.sandbox import run_in_sandbox
+from bugbot.repository.hypotheses import investigate
 from bugbot.repository.inspector import inspect_repository
 from bugbot.repository.localize import seed
 from bugbot.repository.manager import clone_repository
 from bugbot.repository.scan import _test_failures
 
 
-def windows(root, row, runtime=None, *, rerank=False):
+def windows(root, row, runtime=None, *, rerank=False, hypotheses=False):
     files = {
         item.path: (root / item.path).read_text(encoding="utf8", errors="replace")
         for item in inspect_repository(root)
@@ -24,8 +25,13 @@ def windows(root, row, runtime=None, *, rerank=False):
     cfg = SimpleNamespace(max_attempts=3, prompt_budget_chars=24000)
     tools = RepairTools(root, files, [], "", row["output"], [], cfg, [], 0)
     args = {} if runtime is None else {"runtime": runtime}
-    selected = seed(tools, row["output"], row["tests"], rerank=rerank, **args)
-    return {"windows": selected, "lines": sorted(tools.seen)}
+    leads = investigate(files, runtime) if hypotheses else []
+    selected = seed(tools, row["output"], row["tests"], rerank=rerank, leads=leads, **args)
+    return {
+        "windows": selected,
+        "lines": sorted(tools.seen),
+        **({"lead_count": len(leads)} if hypotheses else {}),
+    }
 
 
 def collect(root, task, args, base):
@@ -47,6 +53,7 @@ def collect(root, task, args, base):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--hypotheses", action="store_true")
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--image", required=True)
@@ -56,6 +63,8 @@ def main():
     parser.add_argument("--image-map", type=Path, help="Optional task to prepared image map")
     parser.add_argument("phase", choices=["baseline", "trace", "deep", "score", "compare"])
     args = parser.parse_args()
+    if args.hypotheses and (args.phase != "compare" or args.rerank):
+        parser.error("--hypotheses requires compare without --rerank")
     args.out.mkdir(parents=True, exist_ok=True)
     tasks = [
         t for t in load_tasks(Path("benchmarks/manifest.json"), "dev") if t["language"] == "python"
@@ -191,6 +200,10 @@ def score(tasks, args):
                 if not runtime.get("links"):
                     raise ValueError("No deep observations for " + tid)
                 traced = windows(root, row, runtime, rerank=args.rerank)
+                if args.hypotheses:
+                    baseline = traced
+                    traced = windows(root, row, runtime, hypotheses=True)
+                    runtime["previous_seconds"] = runtime["seconds"]
         predictions.append((task, baseline, traced, runtime))
     results = []
     for task, before, after, runtime in predictions:
@@ -226,6 +239,8 @@ def score(tasks, args):
             "previous_seconds": runtime.get("previous_seconds"),
             "status": runtime["status"],
         }
+        if args.hypotheses:
+            entry["lead_count"] = after["lead_count"]
         results.append(entry)
         print(
             tid,
@@ -258,6 +273,8 @@ def score(tasks, args):
     name = "comparison.json" if args.phase == "compare" else "metrics.json"
     if args.rerank:
         name = "reranked.json"
+    if args.hypotheses:
+        name = "hypotheses.json"
     (args.out / name).write_text(json.dumps(results, indent=2), encoding="utf8")
 
 

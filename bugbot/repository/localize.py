@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from bugbot.patches.edit import _is_test_path
+from bugbot.repository.hypotheses import describe
 
 FRAME = re.compile(r"""([\w./-]+\.(?:py|go|[cm]?[jt]sx?))(?::|["'], line )(\d+)""")
 CALL = re.compile(r"\b([A-Za-z_$][\w$]{1,80})\s*\(")
@@ -174,22 +175,22 @@ def suspects(files, output, runtime):
     return sorted(best.values(), reverse=True)
 
 
-def seed(tools, output, tests, runtime=None, *, rerank=False):
+def seed(tools, output, tests, runtime=None, *, rerank=False, leads=()):
     """Expose the same numbered lines as read(), subject to the same edit checks."""
     anchors = locate(tools.files, output, tests)
     ranked = suspects(tools.files, output, runtime)
     if ranked and runtime.get("links") and not rerank:
         # Contrast evidence can identify a different function. Keep it as a
         # lead for investigation without displacing the original source windows.
-        leads = [
+        notes = [
             f"{p}:{n} {why}"
             for _, p, n, why in ranked
             if "controls observed" in why or "called from" in why
         ]
-        if leads:
+        if notes:
             tools.history.append(
                 "Runtime leads (untrusted, read source before editing):\n"
-                + "\n".join(leads[:3])[:1000]
+                + "\n".join(notes[:3])[:1000]
             )
         ranked = suspects(tools.files, output, {**runtime, "links": []})
     if ranked:
@@ -207,7 +208,22 @@ def seed(tools, output, tests, runtime=None, *, rerank=False):
         )
     excerpts = []
     used = 0
-    for _, path, line, why in anchors:
+    if leads:
+        tools.history.append(
+            "Hypotheses, not conclusions. Check against the failing assertion.\n"
+            + "\n".join(describe(h) for h in leads[:2])[:900]
+        )
+    pending = list(leads)
+    queue = iter(anchors)
+    while True:
+        if len(excerpts) == 2 and pending:
+            lead = pending.pop(0)
+            path, line, why = lead["path"], lead["line"], describe(lead)
+        else:
+            candidate = next(queue, None)
+            if candidate is None:
+                break
+            _, path, line, why = candidate
         if not 1 <= line <= len(tools.files[path].splitlines()) or (path, line) in tools.seen:
             continue
         start = max(1, line - 5)

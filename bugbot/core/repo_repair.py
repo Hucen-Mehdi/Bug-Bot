@@ -22,6 +22,7 @@ from bugbot.execution.sandbox import (
 )
 from bugbot.models.gateway import create_gateway
 from bugbot.repository.context import select_evidence
+from bugbot.repository.hypotheses import follow_up, investigate
 from bugbot.repository.inspector import inspect_repository
 from bugbot.repository.localize import seed
 from bugbot.repository.manager import clone_repository
@@ -218,7 +219,10 @@ def _run(folder, settings, log):
                     state["image"], scratch, state["command"], state["tests"], min(35, remaining)
                 )
                 log.save()
-            state["anchors"] = seed(tools, failure, state["tests"], state["runtime"])
+            if state.get("investigation") and "hypotheses" not in state:
+                state["hypotheses"] = investigate(files, state["runtime"])
+            leads = state.get("hypotheses", [])
+            state["anchors"] = seed(tools, failure, state["tests"], state["runtime"], leads=leads)
             for _ in range(state["attempts"]):
                 paths, diagnosis = tools.propose(log)
                 check = _verify(state, tools, state["command"], paths, root)
@@ -230,6 +234,12 @@ def _run(folder, settings, log):
                     state.update(status="verified", reason="Original failures passed by name.")
                     break
                 tools.failed_test(check["output"])
+                if (
+                    not check["timed_out"]
+                    and tools.remaining
+                    and len(tools.tested) < state["attempts"]
+                ):
+                    follow_up(tools, leads, paths, diagnosis.root_cause)
                 if check["timed_out"]:
                     raise BugBotError("Sandbox verification timed out.")
             else:
@@ -288,6 +298,7 @@ def repair_repository(url, settings, *, local_images=None, timeout=300):
         with journal(folder) as log:
             log.state.update(
                 status="ready",
+                investigation=True,
                 name=root.name,
                 commit=commit,
                 language=handoff.language,
