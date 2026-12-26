@@ -41,6 +41,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--publish-pr", action="store_true", help="after a verified fix, commit it to a new branch and open a pull request (requires the gh CLI)")
     run.add_argument("--pr-base", default="main", help="base branch for the pull request (default: main)")
 
+    scan = sub.add_parser("scan", help="reproduce a test failure twice without a model")
+    scan.add_argument("repo_url")
+    scan.add_argument("--offline-deps", action="store_true", help="skip network dependency setup")
+    scan.add_argument("--python-image", help="local image containing pytest for offline dependencies")
+
     inspect_cmd = sub.add_parser("inspect", help="list the source files Bug-Bot would consider in a local checkout")
     inspect_cmd.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
 
@@ -90,6 +95,13 @@ def main(argv=None) -> int:
         parser.print_help()
         return 2
     try:
+        if args.command == "scan":
+            from bugbot.repository.scan import cached_images, scan_repository
+            images = cached_images(args.python_image) if args.offline_deps else None
+            report = scan_repository(args.repo_url, local_images=images)
+            print(json.dumps(report, indent=2))
+            return 0 if all(row["status"] in {"tests_passed", "reproduced"}
+                            for row in report["results"]) else 1
         if args.command == "inspect":
             root = _require_directory(args.path)
             files = inspect_repository(root)
