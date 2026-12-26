@@ -1,6 +1,6 @@
 """Simple bug-fix loop: the model gets a shell inside an offline Docker box.
 Usage: python simple_loop.py benchmarks/tasks/<id>.json [--model ID]
-Needs NVIDIA_API_KEY in the environment. Python standard library only.
+Set DEEPSEEK_API_KEY for deepseek-v4-pro, otherwise NVIDIA_API_KEY. Python standard library only.
 """
 import argparse, difflib, json, os, re, shutil, subprocess, tempfile, time, urllib.request, uuid
 from email.utils import parsedate_to_datetime
@@ -164,12 +164,66 @@ def output_allowance(cap_nano, spent_nano, prompt_tokens, input_rate, output_rat
     return limit
 
 
+def deepseek_rates(now):
+    # Reserve peak rates if the next 160-second request could touch a peak window.
+    for instant in (now, now + 180):
+        utc = time.gmtime(instant)
+        if utc.tm_wday < 5 and utc.tm_hour in (1, 2, 3, 6, 7, 8, 9):
+            return 1320, 44, 3960
+    return 660, 22, 1980
+
+
+class DeepSeekBudget:
+    """Per-run nanodollar ledger. Reasoning is part of completion_tokens."""
+    def __init__(self, cap, log):
+        self.cap = int(min(cap, 0.20) * 1e9)
+        self.spent = 0
+        self.prefix = []
+        self.prompt_tokens = 0
+        self.log = log
+
+    def request(self, messages, left):
+        uncached, cached, output = deepseek_rates(time.time())
+        # Only reuse a measured prefix if no older output was shortened.
+        same = messages[:len(self.prefix)] == self.prefix
+        suffix = messages[len(self.prefix):] if same else messages
+        prompt = self.prompt_tokens if same else 0
+        prompt += len(json.dumps(suffix, ensure_ascii=False).encode()) + 32 * len(suffix) + 512
+        limit = output_allowance(self.cap, self.spent, prompt, uncached, output,
+                                 min(384000, 1000000 - prompt), 1, self.log, 1000000)
+        if not limit:
+            return None
+        payload = dict(model="deepseek-v4-pro", messages=messages, max_tokens=limit,
+                       thinking={"type": "enabled"}, reasoning_effort="high", stream=False)
+        req = urllib.request.Request("https://api.deepseek.com/chat/completions",
+            json.dumps(payload).encode(), headers={"Content-Type": "application/json",
+            "Authorization": "Bearer " + os.environ["DEEPSEEK_API_KEY"]})
+        self.log(dict(event="request", max_tokens=limit, input_bound=prompt))
+        with urllib.request.urlopen(req, timeout=min(160, left)) as response:
+            data = json.load(response)
+        usage = data["usage"]
+        self.prompt_tokens = usage["prompt_tokens"]
+        hits = usage.get("prompt_cache_hit_tokens", 0)
+        self.spent += (self.prompt_tokens - hits) * uncached + hits * cached + usage["completion_tokens"] * output
+        self.prefix = [m.copy() for m in messages]
+        choice = data["choices"][0]
+        self.log(dict(event="usage", usage=usage, spent_nano=self.spent, finish=choice["finish_reason"]))
+        text = choice["message"].get("content") or ""
+        return text, usage["total_tokens"], choice["finish_reason"] == "length" or not text.strip()
+
+
 def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
     """Run the loop inside container `box`. Returns (stop_reason, steps, tokens)."""
     if not preflight(task, box, log):
         return "environment error", 0, 0
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": f"Failing test command:\n{task['test']}"}]
+    paid = None
+    if model == "deepseek-v4-pro":
+        cost_cap = min(cost_cap, 0.20)
+        paid = DeepSeekBudget(cost_cap, log)
+        cost_used = lambda: paid.spent / 1e9
+    recovered = False
     start, tokens, failures = time.time(), 0, 0
     initial = source_state(box)
     edited = reminded = False
@@ -189,13 +243,28 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
             log({"event": "edit_reminder", "after_step": step - 1, "tokens": tokens,
                  "spent_usd": spent, "cap_usd": cost_cap})
         sent = sum(len(m["content"]) for m in messages)
-        if tokens + len(json.dumps(messages, ensure_ascii=False).encode()) + 8256 > TOKEN_LIMIT:
+        if not paid and tokens + len(json.dumps(messages, ensure_ascii=False).encode()) + 8256 > TOKEN_LIMIT:
             return "token_limit", step - 1, tokens
-        if (tokens + sent / 3 + 8000) * price / 1e6 > MAX_USD or (
-                cost_used is None and spent + (sent / 3 + 8000) * price / 1e6 > cost_cap):
+        if not paid and ((tokens + sent / 3 + 8000) * price / 1e6 > MAX_USD or (
+                cost_used is None and spent + (sent / 3 + 8000) * price / 1e6 > cost_cap)):
             return "budget", step, tokens
         try:
-            reply, used = chat(model, messages, left)
+            if paid:
+                result = paid.request(messages, left)
+                if result is None:
+                    return "cost_guard", step - 1, tokens
+                reply, used, incomplete = result
+                if incomplete:
+                    tokens += used
+                    log({"step": step, "event": "incomplete"})
+                    if recovered:
+                        return "incomplete", step, tokens
+                    recovered = True
+                    messages.append({"role": "user", "content":
+                        "Your previous reply was incomplete. Send one short command for the next change or test."})
+                    continue
+            else:
+                reply, used = chat(model, messages, left)
         except Exception as exc:  # log it, wait, try again
             if isinstance(exc, HTTPError) and exc.code == 429:
                 delay = rate_limit_delay(exc, backoff)
@@ -211,6 +280,10 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
                 backoff = min(backoff * 2, MAX_SECONDS)
                 step -= 1  # a rejected request did not produce a model turn
                 continue
+            if paid:
+                # Unknown bill on a transport failure. Do not risk another charge.
+                log({"step": step, "api_error": type(exc).__name__})
+                return "api_error", step, tokens
             failures += 1
             log({"step": step, "api_error": repr(exc)})
             tokens += int(sent / 3) + 8000  # charge the worst case
@@ -257,7 +330,10 @@ def main():
     run = Path("runs") / f"{task['id']}-{int(time.time())}"
     run.mkdir(parents=True)
 
+    paid_usage = {}
     def log(entry):
+        if entry.get("event") == "usage":
+            paid_usage["estimated_cost_usd"] = entry["spent_nano"] / 1e9
         with open(run / "steps.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
 
@@ -317,6 +393,7 @@ def main():
                   "steps": steps, "tokens": tokens, "baseline": task["baseline"],
                   "shadow_usd": round(tokens * args.price / 1e6, 4),
                   "seconds": round(time.time() - begin, 1), "changed": changed}
+        result.update(paid_usage)
         (run / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         print(json.dumps(result, indent=2))
     finally:
