@@ -6,6 +6,41 @@ from bugbot.core.errors import ModelError
 from bugbot.models.gateway import ModelResponse
 
 
+def _object(**fields):
+    return {"type": "object", "properties": fields, "required": list(fields),
+            "additionalProperties": False}
+
+
+_STRING = {"type": "string", "minLength": 1}
+_LINE = {"type": "integer", "minimum": 1}
+_RANGE = dict(path=_STRING, start=_LINE, end=_LINE)
+_TOOL_SCHEMA = {
+    "oneOf": [
+        _object(tool={"const": "edit"}, reason=_STRING,
+                edits={"type": "array", "minItems": 1, "maxItems": 12,
+                       "items": _object(**_RANGE, text={"type": "string"})},
+                test={"type": "boolean"}),
+        _object(tool={"const": "read"}, **_RANGE),
+        _object(tool={"const": "search"}, query=_STRING),
+        _object(tool={"const": "test"}),
+    ]
+}
+
+
+def _repair_options(prompt):
+    # Only constrain controller requests. Keep smoke tests and other prompts plain.
+    from bugbot.agents.repair_tools import RULES
+    if not prompt.startswith(RULES + "Calls left including this one: "):
+        return prompt, {}
+    # Leave the stable evidence prefix in llama.cpp's KV cache across turns.
+    counter, _, evidence = prompt[len(RULES):].partition("\n")
+    return RULES + evidence + "\n" + counter, {
+        "cache_prompt": True,
+        "response_format": {"type": "json_schema",
+                            "json_schema": {"name": "repair_action", "schema": _TOOL_SCHEMA}},
+    }
+
+
 class LocalProvider:
     def __init__(self, settings):
         self.settings = settings
@@ -17,10 +52,12 @@ class LocalProvider:
 
     def complete_with_timeout(self, prompt, seconds):
         cfg = self.settings
+        prompt, options = _repair_options(prompt)
         try:
             response = self.session.post(
                 cfg.base_url + "/chat/completions",
                 json={
+                    **options,
                     "model": cfg.model,
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0,

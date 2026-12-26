@@ -54,3 +54,25 @@ def test_local_failure_no_retry(local, status, choices):
     with pytest.raises(ModelError):
         gateway.complete("hello")
     post.assert_called_once()
+
+def test_local_repair_schema_and_cache(local):
+    from bugbot.agents.repair_tools import RULES
+    from bugbot.core.untrusted import wrap_untrusted
+    from bugbot.models.providers.local import _repair_options
+
+    evidence = wrap_untrusted("evidence", "example")
+    payloads = []
+    for left in (3, 2):
+        prompt = RULES + f"Calls left including this one: {left}\n" + evidence
+        body, options = _repair_options(prompt)
+        assert body.startswith(RULES + evidence)
+        assert body.endswith(str(left))
+        assert options["cache_prompt"]
+        payloads.append(options)
+    assert payloads[0] == payloads[1]
+    schema = options["response_format"]["json_schema"]["schema"]
+    tools = {s["properties"]["tool"]["const"]: s for s in schema["oneOf"]}
+    assert set(tools) == {"read", "search", "edit", "test"}
+    assert "reason" in tools["edit"]["required"]
+    assert tools["edit"]["properties"]["reason"]["minLength"] == 1
+    assert _repair_options("hello") == ("hello", {})
