@@ -326,3 +326,42 @@ def test_inherited_regression_uses_traceback_and_preserves_original_test(setup):
     assert len(prompt) <= tools.limit
     assert not tools._test_window("missing.py::test_other", "tests/base.py:1: error")
     assert not tools._test_window("missing.py::test_other", "../outside.py:3: error")
+
+
+def test_stable_failure_keeps_assertions_and_discards_run_metadata():
+    from bugbot.agents.repair_tools import stable_failure
+    first = "<function fn at 0x123456789abc>\nassert 0x12345678\n=== 1 failed, 2 passed in 3.50s ==="
+    other = first.replace("0x123456789abc", "0x987654321abc").replace("3.50s", "21.52s")
+    assert stable_failure(first) == stable_failure(other)
+    assert "assert 0x12345678" in stable_failure(first)
+
+
+def test_stable_repair_keeps_both_attempts_and_new_lead(setup):
+    root, cfg, _ = setup
+    tools = RepairTools(root, {"module.py": "answer = 0"}, [], "failure", "", [], cfg,
+                        [{}, {}], time.monotonic()+10)
+    tools.stable_repair = True
+    tools.bound_investigation([])
+    for number in (1, 2):
+        tools.last_edit = edit(f"answer = {number}")
+        tools.failed_test(f"FAILED checks.py::test_{number} - AssertionError")
+    tools.next_lead = "fresh source window"
+    prompt = tools.prompt()
+    for part in ("fresh source window", "answer = 1", "answer = 2", "test_1", "test_2"):
+        assert part in prompt
+    assert len(prompt) <= tools.limit
+
+
+def test_no_repeated_identical_repair_request(setup):
+    from unittest.mock import Mock
+    root, cfg, _ = setup
+    tools = RepairTools(root, {"module.py": "answer = 0"}, [], "failure", "", [], cfg,
+                        [{}, {}], time.monotonic()+10)
+    tools.stable_repair = True
+    tools.bound_investigation([])
+    tools.initial_evidence = "numbered source"
+    gateway = Mock()
+    gateway.complete.return_value.content = "{"
+    with pytest.raises(BugBotError, match="No new evidence"):
+        tools.propose(gateway)
+    assert gateway.complete.call_count == 2

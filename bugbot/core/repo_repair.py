@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
-from bugbot.agents.repair_tools import RepairTools, visible
+from bugbot.agents.repair_tools import RepairTools, stable_failure, visible
 from bugbot.core.errors import BugBotError
 from bugbot.execution.runtime import capture
 from bugbot.execution.sandbox import (
@@ -232,6 +232,8 @@ def _run(folder, settings, log):
                 raise BugBotError("No supported source files.")
             task = "Fix the reproduced failures: " + ", ".join(state["tests"])
             failure = state["failure"]
+            if state.get("stable_repair"):
+                failure = stable_failure(failure)
             ranked = select_evidence(
                 files, task, settings.prompt_budget_chars, failure_output=failure
             )
@@ -246,6 +248,7 @@ def _run(folder, settings, log):
                 state["trace"],
                 deadline,
             )
+            tools.stable_repair = state.get("stable_repair", False)
             if "runtime" not in state and state["actions"]:
                 # Existing journals must reproduce their original prompt hashes.
                 state["runtime"] = {"status": "legacy_checkpoint"}
@@ -278,7 +281,9 @@ def _run(folder, settings, log):
                     and tools.remaining
                     and len(tools.tested) < state["attempts"]
                 ):
-                    follow_up(tools, leads, paths, diagnosis.root_cause)
+                    lead = follow_up(tools, leads, paths, diagnosis.root_cause)
+                    if lead and tools.stable_repair:
+                        tools.next_lead = tools.history[-1]
                 if check["timed_out"]:
                     raise BugBotError("Sandbox verification timed out.")
             else:
@@ -334,6 +339,7 @@ def begin_repair(
             status="ready",
             investigation=True,
             bounded_investigation=True,
+            stable_repair=True,
             local_thinking=settings.local_thinking,
             allow_fallback=settings.nemotron_fallback,
             name=root.name,

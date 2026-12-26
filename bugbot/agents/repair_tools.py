@@ -43,6 +43,13 @@ rejected, correct it using the feedback. Do not repeat the same change.
 SOURCE = {".py", ".go", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".rs"}
 
 
+def stable_failure(text):
+    """Remove volatile pytest display metadata only from the model's evidence."""
+    text = re.sub(r"(?<= at )0x[0-9a-fA-F]{8,16}(?=>)", "<address>", text)
+    return re.sub(r"(?m)^=+ (\d+ (?:failed|passed|skipped|errors?)[^\n]*?) in [\d.]+s =+$",
+                  r"\1", text)
+
+
 def visible(root, name):
     rel = Path(name)
     path = root / rel
@@ -96,6 +103,10 @@ class RepairTools:
         self.initial_evidence = ""
         self.edit_only = False
         self.phase_misses = 0
+        self.stable_repair = False
+        self.failed_proposals = []
+        self.next_lead = ""
+        self.sent_prompts = set()
         self.correction = ""
         self.test_excerpt = ""
         self.original_node = ""
@@ -228,10 +239,34 @@ class RepairTools:
             "Other conditions using test identifiers:", *related,
         ))
 
+    def _correction_prompt(self):
+        # Keep prior outcomes across rejected edits, even if a later candidate
+        # failed differently. Keep full files and raw replies out of this ledger.
+        preamble = REPAIR_ONLY + (
+            "Compare the actual failure to the predicted behavior. Do not repeat "
+            "a rejected change. Correct the cause and preserve passing cases.\n"
+        )
+        room = self.limit - len(preamble) - 300
+        parts = [self.brief.splitlines()[0][:240], self.last[:260]]
+        if self.failed_proposals:
+            parts.append("Failed attempts (do not repeat):")
+            parts.extend(self.failed_proposals[-2:])
+        if not self.regression_context:
+            parts.extend([self.test_excerpt, self.next_lead[:1200]])
+        parts.append(self.correction or self.initial_evidence)
+        text = "\n".join(parts)
+        if len(text) > room and self.regression_context:
+            # Do not cut off the owning class to repeat the latest failed edit.
+            text = self.last[:250] + "\n" + self.correction
+        return preamble + wrap_untrusted("evidence", text[:room])
+
     def prompt(self):
-        if self.repair_after is not None and len(self.trace) >= self.repair_after and not self.pending:
+        if (self.repair_after is not None and not self.pending
+                and (len(self.trace) >= self.repair_after or self.edit_only)):
             self.edit_only = True
             room = self.limit - len(REPAIR_ONLY) - 350
+            if self.stable_repair and self.correction:
+                return self._correction_prompt()
             if self.correction:
                 evidence = self.correction if self.regression_context else "\n".join(
                     (self.brief[:1200], self.test_excerpt, self.correction)
@@ -361,6 +396,8 @@ class RepairTools:
         self.duplicates += 1
         if self.duplicates >= 2:
             raise BugBotError("Repeated duplicate proposals. Stopping without another test.")
+        if self.stable_repair and self.edit_only:
+            raise PatchError("Duplicate patch rejected. Use a distinct hypothesis and a different edit.")
         raise PatchError("Duplicate patch rejected. Read another symbol and change hypothesis.")
 
     def restore(self):
@@ -373,6 +410,15 @@ class RepairTools:
         self.trace[-1]["passed"] = False
         self.last = "Post-fix verification failed."
         self.history.append("Patch reverted. " + output)
+        if self.stable_repair and self.last_edit:
+            self.edit_only = True
+            self.next_lead = ""
+            output = stable_failure(output)
+            failures = [line for line in output.splitlines() if line.startswith("FAILED ")]
+            self.failed_proposals.append(
+                self.last_edit["reason"][:200] + " => " + " ".join(failures[:2])[:280]
+                + "\n" + json.dumps(self.last_edit["edits"])[:420]
+            )
         self.correction_evidence(output)
 
     def apply(self):
@@ -396,6 +442,11 @@ class RepairTools:
         while self.remaining:
             self.seconds()
             prompt = self.prompt()
+            if self.stable_repair:
+                fingerprint = hashlib.sha256(prompt.encode()).digest()
+                if fingerprint in self.sent_prompts:
+                    raise BugBotError("No new evidence. Stopped before repeating a model request.")
+                self.sent_prompts.add(fingerprint)
             self.remaining -= 1
             event = {"tool": "invalid"}
             self.trace.append(event)
@@ -474,6 +525,8 @@ class RepairTools:
                 self.last = str(exc)[:500]
                 event["reason"] = self.last
                 self.history.append("Rejected: " + self.last)
-                if self.correction:
+                if self.stable_repair and self.edit_only and not self.correction:
+                    self.correction = self.initial_evidence
+                if self.correction and not self.stable_repair:
                     self.correction = "Last rejection: " + self.last + "\n" + self.correction
         raise BugBotError("Tool call limit reached. " + self.last)

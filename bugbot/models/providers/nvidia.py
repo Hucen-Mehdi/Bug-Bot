@@ -104,7 +104,7 @@ class NvidiaProvider:
         payload = {
             "model": self._model,
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.2,
+            "temperature": 0 if self._settings.tool_repair else 0.2,
             # On retry after empty/length, change parameters: more room.
             "max_tokens": self._max_tokens * (2 if attempt > 1 else 1),
             "stream": True,
