@@ -199,3 +199,35 @@ historical source hunk coordinates after both predictions are frozen.
     python -m benchmarks.tools.trace_eval @opts deep
     python -m benchmarks.tools.trace_eval @opts compare
     python -m benchmarks.tools.trace_eval @opts compare --rerank
+
+## Hypothesis investigation at 920feef
+
+New runs check whether a branch destination, call target or return category
+observed in failures is absent in passing controls at the same site. They drop
+shared outcomes, capped traces and observations without controls. The first two
+source windows retain their original order. A supported alternative can occupy
+the third. After a failed verification the controller can inspect an unseen
+alternative before the next model turn. Old journals keep their original prompts.
+
+Reproduce the comparison using the cached paired dev traces from the previous
+section, without executing any models or tests against the target projects.
+
+    python -m benchmarks.tools.trace_eval @opts compare --hypotheses
+
+The evaluator replays the same deep observations for both arms. In hypotheses.json
+the previous field is the 7ee6674 selection and deep is the hypothesis selection.
+The timing fields describe the shared saved probe, not new profiling runs.
+
+| Metric on 13 Python dev tasks | Previous | Hypotheses |
+| --- | ---: | ---: |
+| Scored source lines | 683 | 683 |
+| Tasks with an old-line or insertion hit | 5 | 6 |
+| Tasks with an old-line hit | 4 | 5 |
+| Historical old lines covered | 14/78 | 19/78 |
+
+Click gained four old lines and was the only additional task hit. Boltons f387b64
+gained one old line but lost two insertion anchors. All five earlier task hits
+remained. The evaluator generated 38 leads across 12 tasks. A second replay
+produced identical results. This measures localization only. The counterexamples
+are sampled passing tests and cannot establish causality. The after-failure
+path was exercised by unit tests, not live repairs.
