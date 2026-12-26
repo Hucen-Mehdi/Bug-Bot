@@ -274,3 +274,61 @@ def test_interruption_after_edit_reuses_saved_reply(demo, monkeypatch):
     assert report["status"] == "verified"
     assert report["requests"] == 1
     assert calls == ["clone", "baseline", "baseline", "return a + b", "export"]
+
+
+@pytest.mark.parametrize("reason", ["HTTP 429", "HTTP 503", "timed out"])
+def test_helium_failover_shares_budget_and_stays_on_backup(demo, monkeypatch, reason):
+    from bugbot.models.gateway import ModelResponse
+    from bugbot.models.providers.gemini import GeminiProvider
+    from bugbot.models.providers.nvidia import NvidiaProvider
+
+    cfg, calls = demo
+    cfg = replace(
+        cfg, provider="gemini", model="gemini-helium", api_key="test-key", nemotron_fallback=True
+    )
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-backup-key")
+    primary, backup = [], []
+
+    def down(self, prompt):
+        primary.append(prompt)
+        raise ModelError(reason)
+
+    def answer(self, prompt):
+        backup.append(prompt)
+        if len(backup) == 2:
+            raise ModelError("HTTP 503")
+        action = edit("a * b" if len(backup) == 1 else "a + b")
+        return ModelResponse(json.dumps(action), self._model, 20, 10, 30, "stop")
+
+    monkeypatch.setattr(GeminiProvider, "complete", down)
+    monkeypatch.setattr(NvidiaProvider, "complete", answer)
+    paused = start(cfg)
+    assert paused["status"] == "paused" and paused["requests"] == 3
+    assert paused["fallback"]["reason"] == reason and primary == backup[:1]
+    assert paused["cost_estimate_usd"] > 0.06
+    report = repair.resume_repair(paused["run_id"], cfg)
+    assert report["status"] == "verified" and report["requests"] == 4
+    assert report["requests_by_model"] == {"gemini-helium": 1, repair.NEMOTRON: 3}
+    assert report["cost_estimate_usd"] > paused["cost_estimate_usd"]
+    assert report["tokens"] == 60 and report["incomplete"]
+    assert len(primary) == 1 and calls.count("return a * b") == 1
+
+
+@pytest.mark.parametrize("reason", ["HTTP 401", "HTTP 403", "HTTP 400"])
+def test_no_backup_for_permanent_errors(demo, monkeypatch, reason):
+    from bugbot.models.providers.gemini import GeminiProvider
+    from bugbot.models.providers.nvidia import NvidiaProvider
+
+    cfg, _ = demo
+    cfg = replace(
+        cfg, provider="gemini", model="gemini-helium", api_key="test", nemotron_fallback=True
+    )
+    monkeypatch.setenv("NVIDIA_API_KEY", "fake-key")
+
+    def permanent(*a):
+        raise ModelError(reason)
+
+    monkeypatch.setattr(GeminiProvider, "complete", permanent)
+    monkeypatch.setattr(NvidiaProvider, "complete", lambda *a: pytest.fail("unexpected switch"))
+    report = start(cfg)
+    assert report["status"] == "failed" and report["requests"] == 1 and not report["fallback"]

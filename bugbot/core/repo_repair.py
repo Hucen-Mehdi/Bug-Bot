@@ -29,11 +29,38 @@ from bugbot.repository.manager import clone_repository
 from bugbot.repository.scan import passed_tests, scan_checkout
 from bugbot.storage.journal import Paused, digest, journal
 
+NEMOTRON = "nvidia/nemotron-3.5-lightning-30b-a3b"
+NVIDIA_URL = "https://integrate.api.nvidia.com/v1"
+
+
+def _backup(settings):
+    if not (
+        settings.nemotron_fallback
+        and settings.provider == "gemini"
+        and settings.model == "gemini-helium"
+    ):
+        return None
+    key = os.getenv("NVIDIA_API_KEY", "").strip()
+    if not key:
+        return None
+    return create_gateway(
+        replace(
+            settings,
+            provider="nvidia",
+            model=NEMOTRON,
+            base_url=NVIDIA_URL,
+            api_key=key,
+            nemotron_fallback=False,
+        )
+    )
+
 
 def _settings(settings):
     settings.validate()
-    if settings.provider not in {"gemini", "fake"}:
-        raise BugBotError("V2 requires an explicitly configured Gemini or fake provider.")
+    if settings.provider == "nvidia" and (
+        settings.model != NEMOTRON or settings.base_url != NVIDIA_URL
+    ):
+        raise BugBotError("V2 only supports Nemotron Lightning on the NVIDIA endpoint.")
     if not math.isfinite(settings.max_cost_usd) or not 1 <= settings.model_max_tokens <= 32768:
         raise BugBotError("Invalid V2 budget or output token limit.")
     return replace(
@@ -93,6 +120,8 @@ def _summary(folder, state):
     report["runtime"] = {
         k: v for k, v in state.get("runtime", {}).items() if k not in {"rows", "suite", "links"}
     }
+    report["requests_by_model"] = state.get("requests_by_model", {})
+    report["fallback"] = state.get("switched")
     report.update(
         run_id=folder.name,
         cost_estimate_usd=round(state["cost"], 6),
@@ -171,7 +200,7 @@ def _run(folder, settings, log):
     gateway = create_gateway(settings)
     if settings.provider == "fake":
         gateway._provider.i = state["requests"]
-    log.bind(gateway)
+    log.bind(gateway, _backup(settings) if state.get("allow_fallback") else None)
     if state.get("inflight"):
         state["incomplete"] = True
         state["inflight"] = False
@@ -283,56 +312,65 @@ def _export(folder, root, scratch, paths, state):
         state["patch_hash"] = hashlib.sha256(diff).hexdigest()
 
 
+def begin_repair(
+    handoff, folder, settings, started, timeout, *, owns_image=False, protected_files=()
+):
+    root = handoff.repository
+    commit = _command("git", "-C", str(root), "rev-parse", "HEAD")
+    protected = [n.split("::")[0] for n in handoff.tests] if handoff.language == "python" else []
+    protected = sorted(set(protected).union(protected_files))
+    with journal(folder) as log:
+        log.state.update(
+            status="ready",
+            investigation=True,
+            allow_fallback=settings.nemotron_fallback,
+            name=root.name,
+            commit=commit,
+            language=handoff.language,
+            command=list(handoff.command),
+            image=_image_id(handoff.image),
+            tag=handoff.image,
+            owns_image=owns_image,
+            tree=_tree(root),
+            tests=list(handoff.tests),
+            protected=protected,
+            previously_passed=sorted(
+                passed_tests(handoff.language, handoff.baseline, require_success=False)
+            ),
+            failure=(handoff.baseline.stdout + "\n" + handoff.baseline.stderr)[-8000:],
+            timeout=timeout,
+            seconds=time.monotonic() - started,
+            provider=settings.provider,
+            model=settings.model,
+            output_limit=settings.model_max_tokens,
+            cap=settings.max_cost_usd,
+            context=settings.prompt_budget_chars,
+            attempts=settings.max_attempts,
+            request_cap=min(12, settings.max_attempts + 6),
+            requests=0,
+            tokens=0,
+            cost=0.0,
+            incomplete=False,
+            actions=[],
+            checks={},
+            anchors=[],
+            reason="",
+        )
+        log.save()
+        return _run(folder, settings, log)
+
+
 def repair_repository(url, settings, *, local_images=None, timeout=300):
     settings = _settings(settings)
     started = time.monotonic()
     folder = settings.workspace_root / "v2" / uuid4().hex
     folder.mkdir(parents=True)
     root = clone_repository(url, folder / "checkout", deadline=started + timeout)
-    commit = _command("git", "-C", str(root), "rev-parse", "HEAD")
 
     def begin(handoff):
-        protected = (
-            [n.split("::")[0] for n in handoff.tests] if handoff.language == "python" else []
+        return begin_repair(
+            handoff, folder, settings, started, timeout, owns_image=local_images is None
         )
-        with journal(folder) as log:
-            log.state.update(
-                status="ready",
-                investigation=True,
-                name=root.name,
-                commit=commit,
-                language=handoff.language,
-                command=list(handoff.command),
-                image=_image_id(handoff.image),
-                tag=handoff.image,
-                owns_image=local_images is None,
-                tree=_tree(root),
-                tests=list(handoff.tests),
-                protected=protected,
-                previously_passed=sorted(
-                    passed_tests(handoff.language, handoff.baseline, require_success=False)
-                ),
-                failure=(handoff.baseline.stdout + "\n" + handoff.baseline.stderr)[-8000:],
-                timeout=timeout,
-                seconds=time.monotonic() - started,
-                provider=settings.provider,
-                model=settings.model,
-                output_limit=settings.model_max_tokens,
-                cap=settings.max_cost_usd,
-                context=settings.prompt_budget_chars,
-                attempts=settings.max_attempts,
-                request_cap=min(12, settings.max_attempts + 6),
-                requests=0,
-                tokens=0,
-                cost=0.0,
-                incomplete=False,
-                actions=[],
-                checks={},
-                anchors=[],
-                reason="",
-            )
-            log.save()
-            return _run(folder, settings, log)
 
     reports = scan_checkout(
         root, deadline=started + timeout, local_images=local_images, on_reproduced=begin

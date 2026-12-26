@@ -56,7 +56,12 @@ class Journal:
                 (json.dumps(self.state, allow_nan=False),),
             )
 
-    def bind(self, gateway):
+    def bind(self, gateway, fallback=None):
+        self.fallback = fallback
+        if self.state.get("switched"):
+            if not fallback or fallback.budget.model != self.state["switched"]["model"]:
+                raise BugBotError("Resume needs the previously selected fallback.")
+            gateway, self.fallback = fallback, None
         self.gateway = gateway
         gateway.budget.spent_usd = self.state["cost"]
         self.cursor = 0
@@ -71,7 +76,9 @@ class Journal:
             self.cursor += 1
             if "error" in previous:
                 raise ModelError(previous["error"])
-            return ModelResponse(previous["reply"], state["model"], 0, 0, 0, "replayed")
+            return ModelResponse(
+                previous["reply"], previous.get("model", state["model"]), 0, 0, 0, "replayed"
+            )
 
         if state["requests"] >= state["request_cap"]:
             raise BugBotError("Run request cap reached.")
@@ -79,6 +86,10 @@ class Journal:
         reserve = gateway.budget.reserve(4 * (len(prompt.encode("utf8")) + 256))
         state["cost"] = gateway.budget.spent_usd + reserve
         state["requests"] += 1
+        model = gateway.budget.model
+        counts = state.setdefault("requests_by_model", {})
+        counts[model] = counts.get(model, 0) + 1
+        started = time.monotonic()
         state["inflight"] = True
         self.save()
         try:
@@ -88,6 +99,18 @@ class Journal:
             state["inflight"] = False
             message = str(exc)
             if any(k in message for k in ("HTTP 429", "HTTP 5", "timed out", "request failed")):
+                if self.fallback is not None:
+                    self.gateway, self.fallback = self.fallback, None
+                    self.gateway.budget.spent_usd = state["cost"]
+                    state["switched"] = {
+                        "model": self.gateway.budget.model,
+                        "reason": message,
+                        "request": state["requests"],
+                    }
+                    self.save()
+                    left = int(timeout_s - (time.monotonic() - started))
+                    if left > 0 and state["requests"] < state["request_cap"]:
+                        return self.complete(prompt, timeout_s=left)
                 raise Paused(message) from exc
             state["actions"].append({"prompt": fingerprint, "error": message})
             self.cursor += 1
@@ -98,7 +121,7 @@ class Journal:
         state["cost"] = gateway.budget.spent_usd
         state["tokens"] += response.total_tokens or 0
         state["incomplete"] |= gateway.usage_incomplete or response.total_tokens is None
-        state["actions"].append({"prompt": fingerprint, "reply": response.content})
+        state["actions"].append({"prompt": fingerprint, "reply": response.content, "model": model})
         self.cursor += 1
         self.save()
         return response

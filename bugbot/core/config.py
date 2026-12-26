@@ -29,6 +29,7 @@ class Settings:
     prompt_budget_chars: int = 24000
     fake_response_file: str = ""
     tool_repair: bool = False
+    nemotron_fallback: bool = False
 
     @classmethod
     def from_env(cls, env_file=None) -> "Settings":
@@ -38,6 +39,7 @@ class Settings:
         load_dotenv(env_file)
         try:
             settings = cls(
+                nemotron_fallback=os.getenv("BUGBOT_NEMOTRON_FALLBACK", "0") == "1",
                 tool_repair=os.getenv("BUGBOT_TOOL_REPAIR", "0") == "1",
                 provider=os.getenv("BUGBOT_MODEL_PROVIDER", "nvidia").strip().lower(),
                 model=(os.getenv("GEMINI_MODEL", "gemini-helium").strip()
