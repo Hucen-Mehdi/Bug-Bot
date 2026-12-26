@@ -92,7 +92,8 @@ def rate_limit_delay(error, fallback):
 
 def failure_names(code, output):
     """Fail closed on collection errors, skipped reproduction or truncated IDs."""
-    if code != 1:
+    from bugbot.repository.pytest_imports import import_setup_error
+    if code != 1 or import_setup_error(output):
         return []
     lines = output.splitlines()
     ids = [m[1] for line in lines if (m := re.fullmatch(

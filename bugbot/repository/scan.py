@@ -81,7 +81,10 @@ def _test_failures(language: str, result: TestResult) -> tuple[str, tuple[str, .
         return ("test_failures", failed[:20]) if failed else ("unclassified_test_failure", ())
     if language == "python":
         pattern = r"^(?:FAILED[ \t]+|SUBFAILED\([^\r\n]*\)[ \t]*(?:\r?\n)?[ \t]*)([^:\r\n ]+::[^\r\n]+?)(?=[ \t]+-[ \t]+|\r?$)"
-        infra = r"^(?:ERROR collecting |E\s+(?:ImportError|ModuleNotFoundError):)"
+        from bugbot.repository.pytest_imports import import_setup_error
+        if import_setup_error(output):
+            return "test_infrastructure_failed", ()
+        infra = r"^ERROR collecting "
         no_tests = result.return_code == 5
     elif language == "javascript":
         pattern = r"^not ok \d+ - (.+)$"
