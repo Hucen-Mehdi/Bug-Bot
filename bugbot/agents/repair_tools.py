@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from bugbot.agents.agents import Reviewer
+from bugbot.agents.tool_calls import decode as decode, decode_calls
 from bugbot.core.errors import BugBotError, ModelError, PatchError
 from bugbot.core.untrusted import wrap_untrusted
 from bugbot.diagnosis.analyzer import Diagnosis
@@ -35,20 +36,6 @@ def visible(root, name):
     return (rel.suffix.lower() in SOURCE and not _is_secret_path(rel)
             and not BLOCKED_PARTS.intersection(p.lower() for p in rel.parts)
             and not path.is_symlink() and path.resolve().is_relative_to(root.resolve()))
-
-
-def decode(raw):
-    if not isinstance(raw, str) or len(raw) > 40000:
-        raise PatchError("Return one small JSON tool call.")
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.I)
-    try:
-        call = json.loads(raw)
-    except (ValueError, RecursionError) as exc:
-        raise PatchError("Invalid JSON. Escape newlines in text and send one tool call.") from exc
-    if not isinstance(call, dict) or not isinstance(call.get("tool"), str):
-        raise PatchError("Expected one object with a tool name.")
-    json.dumps(call, ensure_ascii=False).encode("utf8")
-    return call
 
 
 class RepairTools:
@@ -238,7 +225,24 @@ class RepairTools:
                         raise
                     raise PatchError("Empty or incomplete output. Use one shorter tool call.") from exc
                 self.seconds()
-                call = decode(raw)
+                calls = decode_calls(raw)
+                if len(calls) > 1:
+                    event["tool"] = "batch"
+                    event["tools"] = [item["tool"] for item in calls]
+                    if calls == self.previous:
+                        raise BugBotError("Repeated identical tool batch without progress.")
+                    self.previous = calls
+                    self.repeats = 0
+                    self.history.append(raw[:3000])
+                    for item in calls:
+                        self.seconds()
+                        try:
+                            result = self.read(item) if item["tool"] == "read" else self.search(item)
+                        except PatchError as exc:
+                            result = "Rejected: " + str(exc)[:500]
+                        self.history.append(result)
+                    continue
+                call = calls[0]
                 tool = call["tool"]
                 if tool in ("read", "search") and call == self.previous:
                     self.repeats += 1

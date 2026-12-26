@@ -171,3 +171,36 @@ def test_helium_medium_thinking(setup, monkeypatch):
     assert provider.complete("test").completion_tokens == 30
     config = post.call_args.kwargs["json"]["generationConfig"]
     assert config["thinkingConfig"] == {"thinkingLevel": "MEDIUM"}
+
+
+def test_tagged_read_and_edit(setup):
+    raw = ("Inspecting.<tool_call>read<arg_key>path</arg_key><arg_value>module.py</arg_value>"
+           "<arg_key>start</arg_key><arg_value>1</arg_value></tool_call>")
+    assert decode(raw) == dict(read(), start=1)
+    proposal = edit("answer = 2")
+    tagged = ("<tool_call>edit<arg_key>reason</arg_key><arg_value>correct result</arg_value>"
+              "<arg_key>edits</arg_key><arg_value>" + json.dumps(proposal["edits"])
+              + "</arg_value></tool_call>")
+    record = setup[2]([raw, tagged], lambda *a, **kw: TestResult((), 0, "", "", 0, False))
+    assert record["status"] == "completed"
+
+
+def test_batch_read_then_edit(setup):
+    raw = ('Checking.\n{"tool":"search","query":"answer"}\n'
+           '{"tool":"read","path":"module.py","start":1,"end":1"}')
+    record = setup[2]([raw, edit("answer = 2")], lambda *a, **kw: TestResult((), 0, "", "", 0, False))
+    assert record["tools"][0]["tools"] == ["search", "read"]
+    assert record["status"] == "completed"
+
+
+@pytest.mark.parametrize("bad", [
+    '{"tool":"read"}{"tool":"edit"}', '{"tool":"test"}{"tool":"read"}',
+    '{"tool":"read"}' * 5, '{"tool":"edit","end":1"}',
+    '{"tool":"read","tool":"edit"}', '{"tool":"read"} trailing',
+    '<tool_call>read<arg_key>path</arg_key></tool_call>',
+    '<tool_call>read', '{"tool":"read"}{"tool":',
+])
+def test_reject_ambiguous_batches(bad):
+    from bugbot.agents.tool_calls import decode_calls
+    with pytest.raises(PatchError):
+        decode_calls(bad)
