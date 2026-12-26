@@ -31,7 +31,13 @@ _TOOL_SCHEMA = {
 
 def _repair_options(prompt):
     # Only constrain controller requests. Keep smoke tests and other prompts plain.
-    from bugbot.agents.repair_tools import RULES
+    from bugbot.agents.repair_tools import REPAIR_ONLY, RULES
+    if prompt.startswith(REPAIR_ONLY):
+        return prompt, {
+            "cache_prompt": True,
+            "response_format": {"type": "json_schema",
+                                "json_schema": {"name": "repair_edit", "schema": _TOOL_SCHEMA["oneOf"][0]}},
+        }
     if not prompt.startswith(RULES + "Calls left including this one: "):
         return prompt, {}
     # Leave the stable evidence prefix in llama.cpp's KV cache across turns.

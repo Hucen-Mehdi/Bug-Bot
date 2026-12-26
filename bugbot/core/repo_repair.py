@@ -259,6 +259,8 @@ def _run(folder, settings, log):
                 state["hypotheses"] = investigate(files, state["runtime"])
             leads = state.get("hypotheses", [])
             state["anchors"] = seed(tools, failure, state["tests"], state["runtime"], leads=leads)
+            if state.get("bounded_investigation"):
+                tools.bound_investigation(state["tests"])
             for _ in range(state["attempts"]):
                 paths, diagnosis = tools.propose(log)
                 check = _verify(state, tools, state["command"], paths, root)
@@ -330,6 +332,7 @@ def begin_repair(
         log.state.update(
             status="ready",
             investigation=True,
+            bounded_investigation=True,
             local_thinking=settings.local_thinking,
             allow_fallback=settings.nemotron_fallback,
             name=root.name,

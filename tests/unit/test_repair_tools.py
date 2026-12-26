@@ -204,3 +204,42 @@ def test_reject_ambiguous_batches(bad):
     from bugbot.agents.tool_calls import decode_calls
     with pytest.raises(PatchError):
         decode_calls(bad)
+
+
+def test_bounded_repair_keeps_original_and_test(setup):
+    from unittest.mock import Mock
+    from bugbot.agents.repair_tools import REPAIR_ONLY
+    from bugbot.models.providers.local import _repair_options
+
+    root, cfg, _ = setup
+    files = {"module.py": "answer = 0\n", "checks.py": "def test_x():\n    assert answer == 2"}
+    tools = RepairTools(root, files, ["checks.py"], "wrong answer", "failed",
+                        [], cfg, [], time.monotonic()+10)
+    tools.history.append(tools.read(read()))
+    tools.bound_investigation(["checks.py::test_x"])
+    gateway = Mock()
+    gateway.complete.side_effect = [Mock(content=json.dumps(c)) for c in [
+        read(), {"tool": "search", "query": "answer"}, edit("answer = 2")]]
+    paths, _ = tools.propose(gateway)
+    assert paths == ["module.py"]
+    prompts = [c.args[0] for c in gateway.complete.call_args_list]
+    assert [p.startswith(REPAIR_ONLY) for p in prompts] == [False, False, True]
+    assert "assert answer == 2" in prompts[-1] and "1|answer = 0" in prompts[-1]
+    assert len(prompts[-1]) <= tools.limit
+    schema = _repair_options(prompts[-1])[1]["response_format"]["json_schema"]["schema"]
+    assert schema["properties"]["tool"]["const"] == "edit"
+
+
+def test_no_unbounded_reads_after_transition(setup):
+    from unittest.mock import Mock
+    root, cfg, _ = setup
+    tools = RepairTools(root, {"module.py": "answer = 0"}, [], "", "", [], cfg,
+                        [], time.monotonic()+10)
+    tools.bound_investigation([])
+    gateway = Mock()
+    gateway.complete.side_effect = [Mock(content=json.dumps(c)) for c in [
+        read(), {"tool": "search", "query": "answer"}, read(), read()]]
+    with pytest.raises(BugBotError, match="No repair"):
+        tools.propose(gateway)
+    assert gateway.complete.call_count == 4
+    assert (root / "module.py").read_bytes() == b"answer = 0\r\n"
