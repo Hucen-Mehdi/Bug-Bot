@@ -9,6 +9,8 @@ from urllib.error import HTTPError
 
 URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 MAX_STEPS, MAX_SECONDS, MAX_USD = 40, 900, 2.0
+TOKEN_LIMIT = 400_000
+REMINDER = "Make your best-hypothesis source edit now and test it."
 SKIP = {".git", "__pycache__", ".pytest_cache", "node_modules", ".hypothesis"}
 WORKSPACE = "/workspace"
 PYTHONPATH = "/workspace/src:/workspace"
@@ -106,11 +108,41 @@ def failure_names(code, output):
     return sorted(set(ids))
 
 
+def check_command(task):
+    return task["test"] if task.get("language") == "go" else task["test"] + " --verbosity=2"
+
+
+def named_failures(task, code, out):
+    if task.get("language") != "go":
+        return failure_names(code, out)
+    if code != 1 or "[build failed]" in out or "setup failed" in out:
+        return []
+    return sorted(set(re.findall(r"^\s*--- FAIL: (\S+)", out, re.M)))
+
+
+def source_state(box):
+    # Hash actual production files. A command mentioning an edit is not evidence of one.
+    cmd = (r"find . -type f \( -name '*.py' -o -name '*.go' -o -name '*.js' "
+           r"-o -name '*.ts' \) ! -path '*/tests/*' ! -path '*/test/*' "
+           r"! -path '*/node_modules/*' ! -name '*_test.go' ! -name 'test_*.py' "
+           r"-exec sha256sum {} + | LC_ALL=C sort | sha256sum")
+    return must(["docker", "exec", box, "sh", "-c", cmd], 20)
+
+
+def prepared_env(image):
+    # Resolve PATH inside the installed image once. Never inherit the host PATH.
+    path = must(["docker", "run", "--rm", "--network", "none", image,
+                 "sh", "-c", 'printf %s "$PATH"']).strip()
+    if not path:
+        raise RuntimeError("environment error: empty PATH")
+    return [*ENV, "-e", "PATH=" + path]
+
+
 def preflight(task, box, log):
     expected = sorted(task.get("baseline") or [])
     code, out = sh(["docker", "exec", box, "timeout", "120", "sh", "-c",
-                    task["test"] + " --verbosity=2"], 130)
-    actual = failure_names(code, out)
+                    check_command(task)], 130)
+    actual = named_failures(task, code, out)
     ok = bool(expected) and expected == actual
     log({"event": "preflight", "expected": expected, "actual": actual,
          "exit": code, "output": out, "status": "matched" if ok else "environment error"})
@@ -124,13 +156,21 @@ def agent(model, task, box, log, price):
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": f"Failing test command:\n{task['test']}"}]
     start, tokens, failures = time.time(), 0, 0
+    initial = source_state(box)
+    edited = reminded = False
     step, backoff = 0, 60
     while step < MAX_STEPS:
         step += 1
         left = MAX_SECONDS - (time.time() - start)
         if left <= 0:
             return "time", step, tokens
+        if not edited and not reminded and (step > 20 or tokens >= TOKEN_LIMIT // 2):
+            messages.append({"role": "user", "content": REMINDER})
+            reminded = True
+            log({"event": "edit_reminder", "after_step": step - 1, "tokens": tokens})
         sent = sum(len(m["content"]) for m in messages)
+        if tokens + len(json.dumps(messages, ensure_ascii=False).encode()) + 8256 > TOKEN_LIMIT:
+            return "token_limit", step - 1, tokens
         if (tokens + sent / 3 + 8000) * price / 1e6 > MAX_USD:
             return "budget", step, tokens
         try:
@@ -168,6 +208,9 @@ def agent(model, task, box, log, price):
             continue
         command = task["test"] if verifying else found.group(1)
         code, out = sh(["docker", "exec", box, "timeout", "120", "sh", "-c", command], 130)
+        if not edited and source_state(box) != initial:
+            edited = True
+            log({"event": "first_source_edit", "step": step})
         log({"step": step, "reply": reply, "exit": code, "output": clip(out),
              "done_check": verifying})
         print(f"  step {step}: exit {code}: {command.splitlines()[0][:80]}", flush=True)
@@ -209,21 +252,22 @@ def main():
         shutil.copytree(repo, work, ignore=shutil.ignore_patterns(".git"))  # hide history
         must(["docker", "create", "--name", tag, *ENV,
               "-e", "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0",
-              task["image"], "sh", "-c", task["setup"]])
+              task["image"], "sh", "-c", task["setup"].replace("pip install -q -e . || true", "pip install -q -e .")])
         must(["docker", "cp", f"{work}/.", f"{tag}:/workspace"])
         must(["docker", "start", "-a", tag], 1200)
-        must(["docker", "commit", tag, tag])
+        image = must(["docker", "commit", tag, tag]).strip()
+        runtime = prepared_env(image)
         must(["docker", "run", "-d", "--name", tag + "-box", "--network", "none",
               "--memory", "4g", "--pids-limit", "512", "--cap-drop", "ALL",
-              "--security-opt", "no-new-privileges", *ENV, tag, "sleep", "3600"])
+              "--security-opt", "no-new-privileges", *runtime, image, "sleep", "3600"])
         must(["docker", "cp", f"{tag}-box:/workspace", str(tmp / "before")])
         if args.baseline:
             record = json.loads(args.baseline.read_text(encoding="utf-8"))
             task["baseline"] = record.get("baseline") if record.get("task") == task["id"] else []
         elif "baseline" not in task:
-            code, out = sh(["docker", "run", "--rm", "--network", "none", *ENV,
-                            tag, "sh", "-c", task["test"] + " --verbosity=2"], 130)
-            task["baseline"] = failure_names(code, out)
+            code, out = sh(["docker", "run", "--rm", "--network", "none", *runtime,
+                            image, "sh", "-c", check_command(task)], 130)
+            task["baseline"] = named_failures(task, code, out)
             log({"event": "baseline", "exit": code, "output": out})
         reason, steps, tokens = agent(args.model, task, tag + "-box", log, args.price)
         must(["docker", "cp", f"{tag}-box:/workspace", str(tmp / "after")])
@@ -242,7 +286,7 @@ def main():
         solved = False
         if changed and reason != "environment error":
             must(["docker", "create", "--name", tag + "-score", "--network", "none",
-                  *ENV, tag, "sh", "-c", task["test"]])
+                  *runtime, image, "sh", "-c", task["test"]])
             for p in changed:
                 must(["docker", "cp", str(tmp / "after" / p), f"{tag}-score:/workspace/{p}"])
             code, out = sh(["docker", "start", "-a", tag + "-score"], 600)

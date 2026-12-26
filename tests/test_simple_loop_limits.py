@@ -11,6 +11,9 @@ def rejected(after=None):
 
 
 class LoopTests(unittest.TestCase):
+    def setUp(self):
+        self.state = self.enterContext(patch.object(loop, "source_state", return_value="original"))
+
     def run_agent(self, replies, results):
         self.events = []
         with patch.object(loop, "preflight", return_value=True), \
@@ -70,3 +73,30 @@ class LoopTests(unittest.TestCase):
                "SUBFAILED(a=2) t.py::test_a - AssertionError\n2 failed")
         self.assertEqual(loop.failure_names(1, out), ["t.py::test_a"])
         self.assertEqual(loop.failure_names(1, out.replace("2 failed", "3 failed")), [])
+
+    def test_one_reminder_after_twenty_turns(self):
+        self.run_agent([("read", 5)] * 20 + [("read", 200000), ("DONE", 1)], [(0, "pass")])
+        events = [e for e in self.events if e.get("event") == "edit_reminder"]
+        self.assertEqual([e["after_step"] for e in events], [20])
+        self.assertEqual(sum(m["content"] == loop.REMINDER for m in self.messages), 1)
+
+    def test_half_budget_first(self):
+        self.run_agent([("read", 200000), ("DONE", 1)], [(0, "pass")])
+        self.assertEqual(self.events[1]["after_step"], 1)
+
+    def test_source_edit_suppresses_reminder(self):
+        self.state.side_effect = ["original", "changed"]
+        self.run_agent([("```bash\nedit\n```", 200000), ("DONE", 1)], [(0, ""), (0, "pass")])
+        self.assertEqual(self.events[0]["event"], "first_source_edit")
+        self.assertFalse(any(m["content"] == loop.REMINDER for m in self.messages))
+
+    def test_go_names_and_build_failure(self):
+        task = {"language": "go", "test": "go test ."}
+        self.assertEqual(loop.check_command(task), task["test"])
+        out = "--- FAIL: TestA (0s)\n    --- FAIL: TestA/sub (0s)\n"
+        self.assertEqual(loop.named_failures(task, 1, out), ["TestA", "TestA/sub"])
+        self.assertFalse(loop.named_failures(task, 1, out + "[build failed]"))
+
+    def test_prepared_path(self):
+        with patch.object(loop, "must", return_value="/bin:/installed/bin"):
+            self.assertIn("PATH=/bin:/installed/bin", loop.prepared_env("sha256:abc"))
