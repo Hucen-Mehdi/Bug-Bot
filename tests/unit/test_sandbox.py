@@ -20,6 +20,7 @@ class SandboxTests(unittest.TestCase):
         self.assertIn("--network", args)
         self.assertIn("none", args)
         self.assertIn("--read-only", args)
+        self.assertIn("HYPOTHESIS_STORAGE_DIRECTORY=/tmp/hypothesis", args)
         self.assertIn("--cap-drop", args)
 
     def test_rejects_missing_repository(self):

@@ -231,3 +231,24 @@ remained. The evaluator generated 38 leads across 12 tasks. A second replay
 produced identical results. This measures localization only. The counterexamples
 are sampled passing tests and cannot establish causality. The after-failure
 path was exercised by unit tests, not live repairs.
+
+## Saved action replay
+
+Run from the root with an ignored directory containing results.jsonl, history and
+runs-state, plus the bare snapshot cache. Use a fresh output path.
+
+    python -m benchmarks.tools.repair_replay --cache ../Bug-Bot/logs/snapshots --run logs/flash35-medium-d2a2f203d5 --image bugbot-trace:offline-v2 --out logs/new-replay.jsonl
+
+For the same input histories, image and test settings, --resume-from accepts a
+previous JSONL and marks copied rows as reused. It retries baseline blockers.
+Only use trusted local results because old rows are not independently reverified.
+Missing, duplicate and ambiguous histories stop the run. Task selection uses
+the dev manifest, repository, issue description and original test command.
+Patch directories are optional. Tests run in Docker with networking disabled.
+New executions request verbose pytest reporting and require named passes for
+the original failures and observed baseline passes. The Hypothesis cache lives
+in container temporary storage.
+
+Replaying a fixed action sequence can measure edit handling and test outcomes.
+It cannot show how a model would respond to new evidence. A provider failure
+without a recorded edit cannot be recovered by patch parsing.

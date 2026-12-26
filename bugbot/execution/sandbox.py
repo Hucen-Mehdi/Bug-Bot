@@ -74,6 +74,7 @@ def run_in_sandbox(
         "--read-only",
         "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",
         "--env", "HOME=/tmp",
+        "--env", "HYPOTHESIS_STORAGE_DIRECTORY=/tmp/hypothesis",
         "--env", "PYTHONDONTWRITEBYTECODE=1",
         "--env", "GOCACHE=/tmp/go-build",
         *exec_tmp,
