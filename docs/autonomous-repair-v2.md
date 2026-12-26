@@ -129,3 +129,73 @@ solve rate or generalization to unseen repositories.
 Excluded on import or dependency errors in the offline image were py-jinja-66587ce,
 py-marshmallow-5761bea, py-packaging-cf2cdf0, py-python-dotenv-f215c02 and
 py-boltons-6270b5e. The latter mixed import errors and functional failures.
+
+## Deeper Python investigation, 2026-12-26
+
+The Python probe adds direct in-project call edges, successive line events within
+one frame, and coarse return categories. Each observation is counted once per test.
+A branch contrast requires a decision line and a different observed control path.
+Return categories are compared within a function. They never include the actual
+number, boolean, text, container elements, argument values or locals. Unknown
+objects are opaque. No model is needed. Treat the records as untrusted hints.
+Tracing misses native calls, other processes, and work on other threads.
+
+V2 adds up to three bounded investigation notes. It retains the previous window
+selection because replacing windows with contrast-ranked alternatives lost a hit.
+The experimental replacement is available only in the evaluation command.
+
+### Paired offline Python dev evaluation
+
+The baseline probe came from 1f74323. Both versions used the same pinned parent
+source, test overlay, image per task, unchanged suite and matched control counts.
+The comparison cropped each pair to the smaller visible line count. There were
+690 lines per arm. No holdout cases or inference requests were used.
+
+| Metric | Previous | Default with notes | Experimental replacement |
+| --- | ---: | ---: | ---: |
+| Tasks with a historical location hit | 5/13 | 5/13 | 4/13 |
+| Tasks with an exact old-line hit | 4/13 | 4/13 | 4/13 |
+| Old lines visible | 14/78 | 14/78 | 15/78 |
+
+The experimental ranking gained Click, lost Parse and lost the insertion anchor
+on py-schema-481f2ee. Default retained Packaging, Parse, Boltons f387b64 and
+both Schema tasks. Probe times totaled 48.94 s before and 45.68 s after. These
+are single observations, not speedup evidence. No improvement in repair rate
+has been measured.
+
+The expanded dependency image recovered Marshmallow, Packaging, Jinja and
+python-dotenv. The last also needed its own CLI entry point. Boltons 6270b5e
+remains excluded due to mixed failures including an import of an absent symbol
+from the parent package. No mock or replacement code was added to that package.
+
+### Environment and reruns
+
+Use the CPython 3.12 Linux x86-64 dev image above and a local wheel directory.
+The requirements lock is for the five additional packages. Download and verify
+the wheels separately from benchmark execution.
+
+    python -m pip download --only-binary=:all: --no-deps --require-hashes --platform manylinux2014_x86_64 --python-version 312 --implementation cp --abi cp312 -r benchmarks/tools/trace-requirements.txt -d logs/deep-wheels
+    Copy-Item benchmarks/tools/trace-requirements.txt logs/deep-wheels/requirements.txt
+    docker build --network=none --pull=false -f benchmarks/tools/trace.Dockerfile -t bugbot-trace:offline-v2 logs/deep-wheels
+
+For projects requiring an installed console script, use a disposable container
+based on the above image with a disposable parent source copy, excluding .git
+and credentials, at /workspace. With networking off, run the following there
+and commit that container as a local image. Do not install from the fixing revision.
+
+    python -m pip install --no-index --no-deps --no-build-isolation -e .
+
+In this session logs/trace-images.json maps py-python-dotenv-f215c02 to
+bugbot-trace:offline-cli. Use fresh output directories for changed inputs.
+The following command sequence compares evidence using the current collector
+with the extra observations omitted in the trace arm. For historical probe
+timings, run baseline and trace from the previous checkout with the matching
+local image per task, then run deep and compare here. The scorer alone uses
+historical source hunk coordinates after both predictions are frozen.
+
+    $opts = @("--cache","../Bug-Bot/logs/snapshots","--out","logs/new-pair","--image","bugbot-trace:offline-v2","--image-map","logs/trace-images.json")
+    python -m benchmarks.tools.trace_eval @opts baseline
+    python -m benchmarks.tools.trace_eval @opts trace
+    python -m benchmarks.tools.trace_eval @opts deep
+    python -m benchmarks.tools.trace_eval @opts compare
+    python -m benchmarks.tools.trace_eval @opts compare --rerank

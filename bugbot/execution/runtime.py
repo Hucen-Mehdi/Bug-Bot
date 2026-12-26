@@ -12,6 +12,37 @@ from bugbot.repository.scan import _JS_TEST, _test_failures
 MARKER = "\nBUGBOT_TRACE="
 
 
+SHAPES = {"none", "boolean", "number", "text", "container", "empty", "opaque"}
+
+
+def validated_links(links, failures, controls):
+    if not isinstance(links, list) or len(links) > 1200:
+        raise ValueError("Invalid observation count")
+    for link in links:
+        if not isinstance(link, list):
+            raise TypeError("Invalid observation")
+        kind, path, line, extra, end, bad, good = link
+        if (
+            kind not in ("arc", "call", "return")
+            or not isinstance(path, str)
+            or not path.endswith(".py")
+            or len(path) > 500
+            or not isinstance(extra, str)
+            or len(extra) > 500
+            or any(type(v) is not int for v in (line, end, bad, good))
+            or not 1 <= line <= 2000000
+            or not 1 <= end <= 2000000
+            or not 0 <= bad <= failures
+            or not 0 <= good <= controls
+            or bad + good == 0
+            or (kind == "return" and extra not in SHAPES)
+            or (kind == "arc" and extra != "")
+            or (kind == "call" and not extra.endswith(".py"))
+        ):
+            raise ValueError("Invalid observation")
+    return links
+
+
 def parse_trace(result, tests):
     clean, marker, data = result.stderr.rpartition(MARKER)
     if not marker or len(data) > 400000:
@@ -53,6 +84,7 @@ def parse_trace(result, tests):
         return {
             "status": "ok",
             "rows": rows,
+            "links": validated_links(report.get("links", []), len(tests), controls),
             "controls": controls,
             "failures": len(tests),
             "capped": bool(report["capped"]),

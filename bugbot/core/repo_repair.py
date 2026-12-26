@@ -90,7 +90,7 @@ def _summary(folder, state):
         )
     }
     report["runtime"] = {
-        k: v for k, v in state.get("runtime", {}).items() if k not in {"rows", "suite"}
+        k: v for k, v in state.get("runtime", {}).items() if k not in {"rows", "suite", "links"}
     }
     report.update(
         run_id=folder.name,

@@ -15,7 +15,7 @@ from bugbot.repository.manager import clone_repository
 from bugbot.repository.scan import _test_failures
 
 
-def windows(root, row, runtime=None):
+def windows(root, row, runtime=None, *, rerank=False):
     files = {
         item.path: (root / item.path).read_text(encoding="utf8", errors="replace")
         for item in inspect_repository(root)
@@ -24,7 +24,7 @@ def windows(root, row, runtime=None):
     cfg = SimpleNamespace(max_attempts=3, prompt_budget_chars=24000)
     tools = RepairTools(root, files, [], "", row["output"], [], cfg, [], 0)
     args = {} if runtime is None else {"runtime": runtime}
-    selected = seed(tools, row["output"], row["tests"], **args)
+    selected = seed(tools, row["output"], row["tests"], rerank=rerank, **args)
     return {"windows": selected, "lines": sorted(tools.seen)}
 
 
@@ -50,17 +50,24 @@ def main():
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--image", required=True)
-    parser.add_argument("phase", choices=["baseline", "trace", "score"])
+    parser.add_argument(
+        "--rerank", action="store_true", help="Evaluate experimental window replacement"
+    )
+    parser.add_argument("--image-map", type=Path, help="Optional task to prepared image map")
+    parser.add_argument("phase", choices=["baseline", "trace", "deep", "score", "compare"])
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     tasks = [
         t for t in load_tasks(Path("benchmarks/manifest.json"), "dev") if t["language"] == "python"
     ]
-    if args.phase == "score":
+    if args.phase in {"score", "compare"}:
         return score(tasks, args)
+    images = json.loads(args.image_map.read_bytes()) if args.image_map else {}
+    default_image = args.image
     for t in tasks:
+        args.image = images.get(t["id"], default_image)
         base = args.out / (t["id"] + ".base.json")
-        traced = args.out / (t["id"] + ".trace.json")
+        traced = args.out / (t["id"] + (".deep.json" if args.phase == "deep" else ".trace.json"))
         if (base if args.phase == "baseline" else traced).exists():
             continue
         with tempfile.TemporaryDirectory() as tmp:
@@ -90,6 +97,10 @@ def trace(root, t, args, base, traced):
     if command[0] == "PYTHONDONTWRITEBYTECODE=1":
         command = command[1:]
     report = capture(args.image, root, command, row["tests"])
+    if args.phase == "trace":
+        # Same-run ablation option. For wall-clock comparisons run trace from
+        # the original checkout, as documented in the evaluation report.
+        report.pop("links", None)
     traced.write_text(json.dumps(report), encoding="utf8")
     print(t["id"], report["status"], report.get("controls"), report.get("seconds"), flush=True)
 
@@ -158,6 +169,28 @@ def score(tasks, args):
             baseline = windows(root, row)
             assert json.loads(json.dumps(baseline)) == row["static"], "static baseline drift"
             traced = windows(root, row, runtime)
+            if args.phase == "compare":
+                if runtime.get("links"):
+                    raise ValueError(
+                        "Baseline contains deep observations. Use a new output directory."
+                    )
+                baseline = traced
+                previous = runtime
+                runtime = json.loads((args.out / (tid + ".deep.json")).read_bytes())
+                if (
+                    previous.get("status") != "ok"
+                    or runtime.get("status") != "ok"
+                    or any(
+                        previous.get(field) != runtime.get(field)
+                        for field in ("controls", "failures")
+                    )
+                ):
+                    print(tid, "trace mismatch", previous["status"], runtime["status"])
+                    continue
+                runtime["previous_seconds"] = previous["seconds"]
+                if not runtime.get("links"):
+                    raise ValueError("No deep observations for " + tid)
+                traced = windows(root, row, runtime, rerank=args.rerank)
         predictions.append((task, baseline, traced, runtime))
     results = []
     for task, before, after, runtime in predictions:
@@ -190,6 +223,7 @@ def score(tasks, args):
             "static": metrics(before),
             "traced": metrics(after),
             "seconds": runtime.get("seconds"),
+            "previous_seconds": runtime.get("previous_seconds"),
             "status": runtime["status"],
         }
         results.append(entry)
@@ -201,7 +235,7 @@ def score(tasks, args):
         )
     for key in ("static", "traced"):
         print(
-            key,
+            ({"static": "previous", "traced": "deep"}[key] if args.phase == "compare" else key),
             "old hits",
             sum(bool(r[key]["old"]) for r in results),
             "any hits",
@@ -213,7 +247,18 @@ def score(tasks, args):
             "shown",
             sum(r[key]["visible"] for r in results),
         )
-    (args.out / "metrics.json").write_text(json.dumps(results, indent=2), encoding="utf8")
+    if args.phase == "compare":
+        results = [
+            {
+                ("previous" if k == "static" else "deep" if k == "traced" else k): v
+                for k, v in r.items()
+            }
+            for r in results
+        ]
+    name = "comparison.json" if args.phase == "compare" else "metrics.json"
+    if args.rerank:
+        name = "reranked.json"
+    (args.out / name).write_text(json.dumps(results, indent=2), encoding="utf8")
 
 
 if __name__ == "__main__":

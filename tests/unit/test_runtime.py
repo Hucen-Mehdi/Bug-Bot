@@ -77,3 +77,108 @@ def test_go_block_coverage_ignores_zero_count():
     report = suite_coverage(result, "go", ["pkg::TestSum"])
     assert report["suite"] == {"pkg/lib.go": [2]}
     assert suspects({"lib.go": "package pkg\nfunc Foo() {}"}, "", report)[0][2] == 2
+
+
+def test_shapes_never_inspect_payloads_or_custom_objects():
+    from bugbot.execution.pytest_probe import shape
+
+    class Tricky:
+        def __getattribute__(self, attr):
+            raise AssertionError("object was inspected")
+
+        def __len__(self):
+            raise AssertionError("unsafe len")
+
+        def __repr__(self):
+            raise AssertionError("unsafe repr")
+
+    assert shape(Tricky()) == "opaque"
+    assert shape([Tricky()]) == "container"
+    assert shape(False) == shape(True) == "boolean"
+    assert shape("secret value") == shape(b"") == "text"
+    assert shape(0) == shape(1.5) == "number"
+    assert shape({}) == "empty"
+    assert shape(None) == "none"
+
+
+def test_contrasts_require_observed_control_and_validate_shapes():
+    from bugbot.repository.localize import contrasts
+
+    data = trace_data()
+    data["links"] = [
+        ["call", "app.py", 6, "app.py", 1, 1, 0],
+        ["arc", "app.py", 2, "", 3, 1, 0],
+        ["arc", "app.py", 2, "", 4, 0, 2],
+        ["return", "app.py", 3, "empty", 1, 1, 0],
+        ["return", "app.py", 4, "container", 1, 0, 2],
+    ]
+    runtime = parse_trace(traced(data), [NODE])
+    changes, calls = contrasts({"app.py": ""}, runtime["links"])
+    assert calls["app.py", 1] == (0, "app.py", 6)
+    assert "next line 3" in changes["app.py", 2][1]
+    assert "return category empty" in changes["app.py", 3][1]
+    assert contrasts({"app.py": ""}, data["links"][:2])[0] == {}
+    data["links"][3][3] = "secret payload"
+    assert parse_trace(traced(data), [NODE])["status"] == "invalid"
+
+
+def test_contrast_influences_ranking_with_caller_context():
+    data = trace_data()
+    data["links"] = [
+        ["arc", "app.py", 2, "", 3, 1, 0],
+        ["arc", "app.py", 2, "", 4, 0, 2],
+        ["call", "app.py", 5, "app.py", 1, 1, 1],
+    ]
+    runtime = parse_trace(traced(data), [NODE])
+    ranked = suspects(
+        {"app.py": "def f(x):\n    if x:\n        return 1\n    return 0\nf(2)"}, "", runtime
+    )
+    assert "called from app.py:5" in ranked[0][3]
+    assert "controls observed [4]" in ranked[0][3]
+
+
+def test_safe_trace_collects_real_calls_and_branches_without_payloads():
+    import sys
+
+    from bugbot.execution.pytest_probe import Probe
+
+    probe = Probe([NODE])
+    probe.last, probe.links, probe.events = {}, {}, {}
+    probe.clock, probe.capped = 0, False
+    funcs = {}
+    source = "def f(x):\n    if x:\n        return x\n    return []\ndef run(x):\n    return f(x)\n"
+    exec(compile(source, "/workspace/app.py", "exec"), funcs)  # noqa: S102 - fixed synthetic fixture
+    previous = sys.gettrace()
+    try:
+        sys.settrace(probe.trace)
+        funcs["run"]("not-for-logging")
+        funcs["run"](None)
+    finally:
+        sys.settrace(previous)
+    assert ("call", "app.py", 6, "app.py", 1) in probe.links
+    assert ("arc", "app.py", 2, "", 3) in probe.links
+    assert ("arc", "app.py", 2, "", 4) in probe.links
+    assert ("return", "app.py", 3, "text", 1) in probe.links
+    assert ("return", "app.py", 4, "empty", 1) in probe.links
+    assert "not-for-logging" not in str(probe.links)
+
+
+def test_notes_preserve_original_source_windows():
+    from types import SimpleNamespace
+
+    from bugbot.repository.localize import seed
+
+    files = {"app.py": "def f(x):\n    if x:\n        return 1\n    return 0\nf(2)"}
+    data = trace_data()
+    data["links"] = [["call", "app.py", 5, "app.py", 1, 1, 0]]
+    runtime = parse_trace(traced(data), [NODE])
+
+    def select(report):
+        tools = SimpleNamespace(
+            files=files, seen=set(), limit=20000, history=[], read=lambda args: "source"
+        )
+        return seed(tools, "", [NODE], report), tools.history
+
+    windows, history = select(runtime)
+    assert windows == select(dict(runtime, links=[]))[0]
+    assert "called from app.py:5" in history[0]

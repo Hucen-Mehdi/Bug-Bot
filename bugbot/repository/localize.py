@@ -64,6 +64,37 @@ def locate(files, output, tests):
     return sorted(anchors)
 
 
+def contrasts(files, links):
+    """Distinguish a witnessed difference from an unobserved control path."""
+    branches, returns, calls = {}, {}, {}
+    changes = {}
+    for kind, path, line, extra, end, bad, good in links:
+        if path not in files:
+            continue
+        if kind == "call":
+            if extra not in files or not bad:
+                continue
+            calls.setdefault((extra, end), []).append((good, path, line))
+            continue
+        group = branches if kind == "arc" else returns
+        group.setdefault((path, line if kind == "arc" else end), []).append(
+            (end if kind == "arc" else extra, line, bad, good)
+        )
+    for groups, is_branch in ((branches, True), (returns, False)):
+        for (path, _), observations in groups.items():
+            controls = {value for value, _, _, good in observations if good}
+            if not controls:
+                continue
+            for value, line, bad, good in observations:
+                if bad and not good and value not in controls:
+                    label = "next line" if is_branch else "return category"
+                    changes[path, line] = (
+                        is_branch,
+                        f"{label} {value} only seen in failures, controls observed {sorted(controls)[:3]}",
+                    )
+    return changes, {key: min(values) for key, values in calls.items()}
+
+
 def suspects(files, output, runtime):
     """Rank executed lines by Ochiai suspiciousness, then exception and exit evidence.
 
@@ -98,6 +129,7 @@ def suspects(files, output, runtime):
                     break
         return locations
     failures, controls = runtime["failures"], runtime["controls"]
+    changes, callers = contrasts(files, runtime.get("links", []))
     best = {}
     lines = {}
     for path, line, start, failed, passed, tick, error, returned in runtime["rows"]:
@@ -123,6 +155,17 @@ def suspects(files, output, runtime):
         else:
             clue = "execution"
         key = (path, start)
+        observation = changes.get((path, line))
+        if observation:
+            branch, message = observation
+            if not branch or re.match(r"(?:if|elif|while|for)\b", code):
+                score += 0.5 if branch else 0.3
+                clue += ", " + message
+        if key in callers:
+            shared, caller, at = callers[key]
+            if not shared and controls:
+                score += 0.08
+            clue += f", called from {caller}:{at} (function starts at {start})"
         rank = (score, tick)
         if key not in best or rank > best[key][0]:
             evidence = f"runtime {clue}, hit by {failed}/{failures} failing"
@@ -131,10 +174,24 @@ def suspects(files, output, runtime):
     return sorted(best.values(), reverse=True)
 
 
-def seed(tools, output, tests, runtime=None):
+def seed(tools, output, tests, runtime=None, *, rerank=False):
     """Expose the same numbered lines as read(), subject to the same edit checks."""
     anchors = locate(tools.files, output, tests)
     ranked = suspects(tools.files, output, runtime)
+    if ranked and runtime.get("links") and not rerank:
+        # Contrast evidence can identify a different function. Keep it as a
+        # lead for investigation without displacing the original source windows.
+        leads = [
+            f"{p}:{n} {why}"
+            for _, p, n, why in ranked
+            if "controls observed" in why or "called from" in why
+        ]
+        if leads:
+            tools.history.append(
+                "Runtime leads (untrusted, read source before editing):\n"
+                + "\n".join(leads[:3])[:1000]
+            )
+        ranked = suspects(tools.files, output, {**runtime, "links": []})
     if ranked:
         # Protect the innermost direct traceback location. Static symbol guesses
         # remain available when no trustworthy runtime evidence exists.
