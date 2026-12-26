@@ -23,8 +23,14 @@ names. Missing dependencies, empty suites and flaky failures do not start a repa
 
 ## Repair and resume
 
-Use a configured Gemini project or the scripted fake provider. V2 rejects the NVIDIA
-provider and disables automatic provider fallback. Check the project's billing tier
+V2 supports Gemini, NVIDIA Lightning and the scripted fake provider.
+For automatic failover, start with gemini-helium and set
+BUGBOT_NEMOTRON_FALLBACK=1 with NVIDIA_API_KEY available.
+On a timeout, connection failure, HTTP 429 or server error, the run switches
+once to nvidia/nemotron-3.5-lightning-30b-a3b. The switch persists on resume.
+Both providers share the run deadline, request limit and cost cap.
+Authentication failures and rejected patches do not trigger a switch.
+Check both accounts' billing tiers
 before making live calls. The program cannot certify free-tier billing from a key.
 Keep credentials outside the repository and out of run reports.
 
