@@ -98,6 +98,8 @@ class RepairTools:
         self.phase_misses = 0
         self.correction = ""
         self.test_excerpt = ""
+        self.original_node = ""
+        self.regression_context = ""
         self.last_edit = None
         self.seen = set()
         self.previous = None
@@ -129,10 +131,71 @@ class RepairTools:
             if len(hits) == 1:
                 start = hits[0]
                 lines = self.files[path].splitlines()[start - 1:start + 17]
+                self.original_node = node
                 self.test_excerpt = "\n".join(lines)[:1100]
                 self.initial_evidence = ("Read-only failing test in " + path + "\n"
                                          + "\n".join(lines)[:1100] + "\n" + self.initial_evidence)
                 break
+
+    def _test_window(self, node, failure="", budget=1000):
+        """Resolve pytest node IDs, including inherited methods located by traceback."""
+        parts = node.split("[", 1)[0].split("::")
+        if len(parts) < 2:
+            return ""
+        frames = re.findall(r"(?m)^([\w./-]+\.py):(\d{1,7}):", failure.replace("\\", "/"))
+        locations = [(path, int(line)) for path, line in frames[-8:]] + [(parts[0], 0)]
+        for path, line in locations:
+            if path not in self.files or not path.endswith(".py"):
+                continue
+            try:
+                tree = ast.parse(self.files[path])
+            except (SyntaxError, ValueError, RecursionError):
+                continue
+            matches = [n for n in ast.walk(tree)
+                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                       and n.name == parts[-1] and (not line or n.lineno <= line <= n.end_lineno)]
+            if len(matches) != 1:
+                continue
+            test = matches[0]
+            lines = self.files[path].splitlines()
+            start = max(test.lineno, line - 12)
+            body = "\n".join(lines[start - 1:min(test.end_lineno, line + 4 if line else test.end_lineno)])
+            return f"{path} {test.name} (read only)\n" + (body[-budget:] if line else body[:budget])
+        return ""
+
+    def _regression_context(self, failure, path, start, end, constraint, edits):
+        if not path.endswith(".py"):
+            return ""
+        for node in re.findall(r"(?m)^FAILED (\S+)", failure)[:3]:
+            if node == self.original_node:
+                continue
+            regression = self._test_window(node, failure, 750)
+            if not regression:
+                continue
+            original = self._test_window(self.original_node) or self.test_excerpt
+            header = "\n".join((
+                "Original failing test:", original, "New failure after previous patch:", constraint,
+                regression, "Rejected edit (reverted):", json.dumps(edits)[:700],
+                "Preserve BOTH contracts. Check the cause upstream of the failing line.",
+                "Original source: " + path,
+            ))
+            # Include the complete owning class when small enough to compare its methods.
+            try:
+                owners = [n for n in ast.walk(ast.parse(self.files[path]))
+                          if isinstance(n, ast.ClassDef) and n.lineno <= start <= end <= n.end_lineno]
+            except (SyntaxError, ValueError, RecursionError):
+                return ""
+            lines = self.files[path].splitlines()
+            if owners:
+                owner = max(owners, key=lambda n: n.lineno)
+                if owner.end_lineno - owner.lineno < 240:
+                    span = range(owner.lineno, owner.end_lineno + 1)
+                    block = "\n".join(f"{i}|{lines[i-1]}" for i in span)
+                    if len(header) + len(block) + len(REPAIR_ONLY) + 600 <= self.limit:
+                        self.seen.update((path, i) for i in span)
+                        return header + "\n" + block
+            return header + "\n" + self.read({"path": path, "start": max(1, start-30), "end": end+25})
+        return ""
 
     def correction_evidence(self, failure):
         """Show an unsuccessful edit beside original code and the behavioral constraint."""
@@ -158,32 +221,8 @@ class RepairTools:
         details = [line for line in failure.splitlines()
                    if line.startswith(("FAILED ", "E ", "> ")) or "Error:" in line]
         constraint = "\n".join(details)[-800:] or failure[-800:]
-        regression = ""
-        for node in re.findall(r"(?m)^FAILED (\S+)", failure)[:3]:
-            parts = node.split("[", 1)[0].split("::")
-            test_path = parts[0]
-            if len(parts) < 2 or test_path not in self.files or not test_path.endswith(".py"):
-                continue
-            try:
-                tree = ast.parse(self.files[test_path])
-            except (SyntaxError, ValueError, RecursionError):
-                continue
-            matches = [n for n in ast.walk(tree)
-                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == parts[-1]]
-            if len(matches) == 1:
-                test = matches[0]
-                lines = self.files[test_path].splitlines()[test.lineno - 1:test.end_lineno]
-                regression = "Read-only regression test (must also pass):\n" + "\n".join(lines)[:1700]
-                nearby = self.read({"path": path, "start": max(1, a - 38), "end": b + 18})
-                break
-        if regression:
-            self.correction = "\n".join((
-                "Rejected patch (reverted):", json.dumps(edits)[:900], constraint, regression,
-                "Compare both execution paths. Keep existing exceptions and invariants where required.",
-                "Use a minimal edit to original source, not the previous patch:", nearby,
-            ))
-            return
-        self.correction = "\n".join((
+        self.regression_context = self._regression_context(failure, path, a, b, constraint, edits)
+        self.correction = self.regression_context or "\n".join((
             "Rejected proposal (reverted):", json.dumps(edits)[:1000],
             "Failure:", constraint, "Original numbered source:", nearby[:2500],
             "Other conditions using test identifiers:", *related,
@@ -194,7 +233,9 @@ class RepairTools:
             self.edit_only = True
             room = self.limit - len(REPAIR_ONLY) - 350
             if self.correction:
-                evidence = "\n".join((self.brief[:1200], self.test_excerpt, self.correction))
+                evidence = self.correction if self.regression_context else "\n".join(
+                    (self.brief[:1200], self.test_excerpt, self.correction)
+                )
                 return REPAIR_ONLY + (
                     "The previous proposal failed. Change the actual behavior using a different "
                     "hypothesis. Preserve the behavior required by all tests.\n"

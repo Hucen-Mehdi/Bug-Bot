@@ -306,3 +306,23 @@ def test_repair_feedback_includes_newly_broken_test(setup):
     assert "assert valid()" in tools.correction
     assert "1|answer = 0" in tools.correction
     assert "answer = 1" in tools.correction
+
+
+def test_inherited_regression_uses_traceback_and_preserves_original_test(setup):
+    root, cfg, _ = setup
+    files = {
+        "module.py": "class Engine:\n    def first(self): return 0\n    def second(self): return 1",
+        "tests/test_child.py": "def test_initial():\n    assert initial()",
+        "tests/base.py": "class Base:\n    def test_other(self):\n        assert other()",
+    }
+    tools = RepairTools(root, files, [], "", "", [], cfg, [{}, {}], time.monotonic()+10)
+    tools.bound_investigation(["tests/test_child.py::Child::test_initial"])
+    tools.edit_only = True
+    tools.last_edit = edit("class Updated:")
+    tools.correction_evidence("tests/base.py:3: AssertionError\nFAILED tests/test_child.py::Child::test_other")
+    prompt = tools.prompt()
+    assert "assert initial()" in prompt and "assert other()" in prompt
+    assert "tests/base.py test_other" in prompt and "3|    def second" in prompt
+    assert len(prompt) <= tools.limit
+    assert not tools._test_window("missing.py::test_other", "tests/base.py:1: error")
+    assert not tools._test_window("missing.py::test_other", "../outside.py:3: error")
