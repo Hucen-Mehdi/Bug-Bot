@@ -64,9 +64,90 @@ def locate(files, output, tests):
     return sorted(anchors)
 
 
-def seed(tools, output, tests):
+def suspects(files, output, runtime):
+    """Rank executed lines by Ochiai suspiciousness, then exception and exit evidence.
+
+    Neighboring green tests are controls, not proof of causation. Use at most one
+    candidate per function to avoid spending every excerpt on the same stack frame.
+    """
+    if not runtime or runtime.get("status") != "ok":
+        return []
+    if "suite" in runtime:
+        locations = []
+        for raw, ticks in runtime["suite"].items():
+            matches = [
+                p
+                for p in files
+                if (raw == p or raw.endswith("/" + p)) and not _is_test_path(Path(p))
+            ]
+            if not matches:
+                continue
+            path = max(matches, key=len)
+            for n in ticks or [1]:
+                if 1 <= n <= len(files[path].splitlines()):
+                    locations.append(
+                        (
+                            0,
+                            path,
+                            n,
+                            "suite coverage: executed block"
+                            if ticks
+                            else "suite coverage: loaded file, line unknown",
+                        )
+                    )
+                    break
+        return locations
+    failures, controls = runtime["failures"], runtime["controls"]
+    best = {}
+    lines = {}
+    for path, line, start, failed, passed, tick, error, returned in runtime["rows"]:
+        if path not in files or _is_test_path(Path(path)):
+            continue
+        if path not in lines:
+            lines[path] = files[path].splitlines()
+        if not 1 <= line <= len(lines[path]):
+            continue
+        code = lines[path][line - 1].strip()
+        if not code or code.startswith("#"):
+            continue
+        score = failed / (failures * (failed + passed)) ** 0.5
+        if error and error in output and error not in {"StopIteration", "GeneratorExit"}:
+            score += 0.35
+            clue = "raised " + error
+        elif re.match(r"(?:if|elif|while|assert|raise)\b", code):
+            score += 0.12
+            clue = "decision"
+        elif returned:
+            score += 0.08
+            clue = "function exit"
+        else:
+            clue = "execution"
+        key = (path, start)
+        rank = (score, tick)
+        if key not in best or rank > best[key][0]:
+            evidence = f"runtime {clue}, hit by {failed}/{failures} failing"
+            evidence += f" and {passed}/{controls} passing tests" if controls else ", no controls"
+            best[key] = (rank, path, line, evidence)
+    return sorted(best.values(), reverse=True)
+
+
+def seed(tools, output, tests, runtime=None):
     """Expose the same numbered lines as read(), subject to the same edit checks."""
     anchors = locate(tools.files, output, tests)
+    ranked = suspects(tools.files, output, runtime)
+    if ranked:
+        # Protect the innermost direct traceback location. Static symbol guesses
+        # remain available when no trustworthy runtime evidence exists.
+        frames = [a for a in anchors if a[0] == 0]
+        if "suite" in runtime:
+            paths = {a[1] for a in ranked}
+            anchors = frames + [a for a in anchors if a[1] in paths] + ranked + anchors
+        else:
+            anchors = frames[:1] + ranked + anchors
+        tools.history.append(
+            "Trace hits suggest hypotheses only. Suite coverage is aggregate. Check causality "
+            "before editing."
+        )
     excerpts = []
     used = 0
     for _, path, line, why in anchors:

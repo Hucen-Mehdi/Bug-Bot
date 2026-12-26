@@ -77,6 +77,7 @@ def demo(tmp_path, monkeypatch):
             )
         return result("wrong result: 27", 1)
 
+    monkeypatch.setattr(repair, "capture", lambda *args: {"status": "unavailable"})
     monkeypatch.setattr(repair, "clone_repository", clone)
     monkeypatch.setattr(repair, "_command", lambda *args: "pinned")
     monkeypatch.setattr(repair, "run_in_sandbox", test)
@@ -93,6 +94,13 @@ def start(settings):
 
 def test_recovery_does_not_repeat_model_or_failed_test(demo, monkeypatch):
     cfg, calls = demo
+    probes = []
+
+    def probe(*args):
+        probes.append("trace")
+        return {"status": "unavailable"}
+
+    monkeypatch.setattr(repair, "capture", probe)
     original = FakeProvider.complete
     prompts = []
 
@@ -112,6 +120,7 @@ def test_recovery_does_not_repeat_model_or_failed_test(demo, monkeypatch):
     final = repair.resume_repair(first["run_id"], cfg)
     assert final["status"] == "verified"
     assert len(prompts) == final["requests"] == 3
+    assert probes == ["trace"]
     assert "wrong result: 27" in prompts[2] and prompts[1] == prompts[2]
     assert calls == ["clone", "baseline", "baseline", "return a * b", "return a + b", "export"]
     assert final["incomplete"] and final["tokens"] > first["tokens"]
@@ -256,7 +265,7 @@ def test_interruption_after_edit_reuses_saved_reply(demo, monkeypatch):
     monkeypatch.setattr(repair, "run_in_sandbox", interrupted)
     with pytest.raises(KeyboardInterrupt):
         start(cfg)
-    folder, = (cfg.workspace_root / "v2").iterdir()
+    (folder,) = (cfg.workspace_root / "v2").iterdir()
     pristine = folder / "checkout" / "app" / "module.py"
     assert "a - b" in pristine.read_text()
     monkeypatch.setattr(repair, "run_in_sandbox", verify)

@@ -71,3 +71,61 @@ pytest installed. The following PowerShell variables apply to the current shell.
 The three integration repositories and edits are synthetic. They exercise discovery,
 verification and patch export without making live model calls. They do not measure
 the real-bug solve rate.
+
+## Runtime diagnosis and offline evaluation
+
+The repair controller takes one extra networkless diagnostic run after reproduction
+when there is time left. The cap is 35 seconds, leaving 60 seconds for repair.
+A timeout, missing trace, or different failing test set leaves static ranking in
+place. The journal stores the trace for replay. Verification uses the original
+command without instrumentation.
+
+Python traces repository lines during pytest test calls and samples up to two
+neighbors on each side. Only passing neighbor calls count as controls. The probe
+records line numbers, function starts, hit counts, last event order, exception
+class names and exit flags. It does not inspect arguments, return values or locals.
+The rank combines Ochiai suspiciousness with exception, decision and exit evidence.
+Only one runtime location per function competes for the three source windows.
+Direct traceback evidence keeps priority. The results are hypotheses, not causal proof.
+Node uses file coverage and Go uses covered statement blocks for the entire suite.
+These summaries do not distinguish failing from passing paths.
+
+### Dev-only comparison, 2026-12-26
+
+Use a fresh ignored output directory and a local snapshot cache with one bare Git
+object store per task. From the repository root run the three phases in order.
+
+    $cache = "../Bug-Bot/logs/snapshots"
+    $image = "bugbot-recovery-python:with-dev"
+    $out = "logs/trace-dev"
+    python -m benchmarks.tools.trace_eval --cache $cache --image $image --out $out baseline
+    python -m benchmarks.tools.trace_eval --cache $cache --image $image --out $out trace
+    python -m benchmarks.tools.trace_eval --cache $cache --image $image --out $out score
+
+The evaluator selects Python dev entries only, uses the parent tree with pinned
+tests, and runs the original suite before tracing. The scorer freezes both sets
+of predictions before inspecting historical hunk coordinates. It counts each
+distinct source line once, taking the smaller visible line count per pair.
+Insertion-only hunks use the preceding line as an approximate location.
+
+| Dev task | Static | With trace |
+| --- | --- | --- |
+| py-cachetools-ec33a65 | miss | miss |
+| py-click-7e2545f | miss | miss |
+| py-mistune-b3aa5b9 | miss | miss |
+| py-parse-2c69194 | miss | changed line |
+| py-sqlparse-bb3c50a | miss | miss |
+| py-tenacity-b6201ec | miss | miss |
+| py-boltons-f387b64 | changed line | changed line |
+| py-schema-d81871b | changed line | changed line |
+| py-schema-481f2ee | miss | insertion anchor |
+
+Each method exposed 444 scored lines in total. Historical old-line coverage rose
+from 4/52 to 6/52. Task hits rose from 2/9 to 3/9 on old lines alone, or 2/9 to
+4/9 including insertion anchors. The nine extra Docker runs took 29.62 seconds
+in total. No model or patch generation was used. This sample cannot establish a
+solve rate or generalization to unseen repositories.
+
+Excluded on import or dependency errors in the offline image were py-jinja-66587ce,
+py-marshmallow-5761bea, py-packaging-cf2cdf0, py-python-dotenv-f215c02 and
+py-boltons-6270b5e. The latter mixed import errors and functional failures.

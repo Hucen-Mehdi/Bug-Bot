@@ -112,6 +112,7 @@ def test_autonomous_repair(repo, tmp_path):
     )
     report = repair_repository(str(root), settings, local_images=images)
     assert report["status"] == "verified", report
+    assert report["runtime"]["status"] == "ok", report["runtime"]
     assert report["requests"] == 2 and report["candidates"] == 1
     assert (root / path).read_bytes() == original
     subprocess.run(["git", "apply", "--check", report["patch"]], cwd=root, check=True)

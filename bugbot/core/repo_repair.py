@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from bugbot.agents.repair_tools import RepairTools, visible
 from bugbot.core.errors import BugBotError
+from bugbot.execution.runtime import capture
 from bugbot.execution.sandbox import (
     _ignored_entries,
     remove_prepared_image,
@@ -87,6 +88,9 @@ def _summary(folder, state):
             "reason",
             "incomplete",
         )
+    }
+    report["runtime"] = {
+        k: v for k, v in state.get("runtime", {}).items() if k not in {"rows", "suite"}
     }
     report.update(
         run_id=folder.name,
@@ -204,7 +208,17 @@ def _run(folder, settings, log):
                 state["trace"],
                 deadline,
             )
-            state["anchors"] = seed(tools, failure, state["tests"])
+            if "runtime" not in state and state["actions"]:
+                # Existing journals must reproduce their original prompt hashes.
+                state["runtime"] = {"status": "legacy_checkpoint"}
+            if "runtime" not in state:
+                # Leave enough time for at least one candidate and verification.
+                remaining = int(deadline - time.monotonic()) - 60
+                state["runtime"] = capture(
+                    state["image"], scratch, state["command"], state["tests"], min(35, remaining)
+                )
+                log.save()
+            state["anchors"] = seed(tools, failure, state["tests"], state["runtime"])
             for _ in range(state["attempts"]):
                 paths, diagnosis = tools.propose(log)
                 check = _verify(state, tools, state["command"], paths, root)
