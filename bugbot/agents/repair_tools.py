@@ -266,7 +266,7 @@ class RepairTools:
                         raise
                     raise PatchError("Empty or incomplete output. Use one shorter tool call.") from exc
                 self.seconds()
-                calls = decode_calls(raw)
+                calls = decode_calls(raw, edit_only=self.edit_only)
                 if self.edit_only and (len(calls) != 1 or calls[0]["tool"] != "edit"
                                        or calls[0].get("test", True) is not True):
                     self.phase_misses += 1

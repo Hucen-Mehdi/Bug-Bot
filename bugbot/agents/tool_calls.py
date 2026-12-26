@@ -35,7 +35,7 @@ def _tagged(text):
     return call, tail
 
 
-def decode_calls(raw):
+def decode_calls(raw, *, edit_only=False):
     if not isinstance(raw, str) or not raw.strip() or len(raw) > 40000:
         raise PatchError("Return one small JSON tool call.")
     text = raw.strip()
@@ -63,6 +63,12 @@ def decode_calls(raw):
                     if not isinstance(call, dict) or call.get("tool") != "read":
                         raise
                 text = text[end:]
+            # The repair phase has exactly one permitted action. Some providers
+            # emit only its arguments. Never infer a write during investigation.
+            if (edit_only and isinstance(call, dict) and set(call) == {"edits", "reason", "test"}
+                    and call["test"] is True and isinstance(call["reason"], str)
+                    and call["reason"].strip() and isinstance(call["edits"], list) and call["edits"]):
+                call["tool"] = "edit"
             if not isinstance(call, dict) or not isinstance(call.get("tool"), str):
                 raise ValueError("invalid object")
             json.dumps(call, ensure_ascii=False, allow_nan=False).encode("utf8")

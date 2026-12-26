@@ -219,7 +219,8 @@ def test_bounded_repair_keeps_original_and_test(setup):
     tools.bound_investigation(["checks.py::test_x"])
     gateway = Mock()
     gateway.complete.side_effect = [Mock(content=json.dumps(c)) for c in [
-        read(), {"tool": "search", "query": "answer"}, edit("answer = 2")]]
+        read(), {"tool": "search", "query": "answer"},
+        {k: v for k, v in edit("answer = 2", test=True).items() if k != "tool"}]]
     paths, _ = tools.propose(gateway)
     assert paths == ["module.py"]
     prompts = [c.args[0] for c in gateway.complete.call_args_list]
@@ -243,3 +244,14 @@ def test_no_unbounded_reads_after_transition(setup):
         tools.propose(gateway)
     assert gateway.complete.call_count == 4
     assert (root / "module.py").read_bytes() == b"answer = 0\r\n"
+
+
+def test_only_infer_unambiguous_edit_in_repair_phase():
+    from bugbot.agents.tool_calls import decode_calls
+    args = edit("answer = 2", test=True)
+    del args["tool"]
+    with pytest.raises(PatchError):
+        decode_calls(json.dumps(args))
+    for patch in ({"test": False}, {"other": True}, {"reason": ""}, {"edits": []}):
+        with pytest.raises(PatchError):
+            decode_calls(json.dumps({**args, **patch}), edit_only=True)
