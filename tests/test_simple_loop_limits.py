@@ -13,7 +13,8 @@ def rejected(after=None):
 class LoopTests(unittest.TestCase):
     def run_agent(self, replies, results):
         self.events = []
-        with patch.object(loop, "chat", side_effect=replies) as chat, \
+        with patch.object(loop, "preflight", return_value=True), \
+             patch.object(loop, "chat", side_effect=replies) as chat, \
              patch.object(loop, "sh", side_effect=results) as shell:
             result = loop.agent("fake", {"test": "pytest original"}, "box",
                                 self.events.append, 1)
@@ -43,3 +44,29 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(self.commands, ["pytest original"] * 2)
         self.assertIn("exit 1\nAssertionError: missing value", self.messages[-1]["content"])
         self.assertEqual([e["exit"] for e in self.events], [1, 0])
+
+    def test_preflight_rejects_wrong_environment_before_chat(self):
+        task = {"test": "python -m pytest -q", "baseline": ["t.py::test_a"]}
+        for result in [(0, "1 passed"), (4, "ImportError"),
+                       (1, "t.py::test_b FAILED [100%]\n1 failed in 0.1s"),
+                       (1, "t.py::test_a FAILED [100%]\n1 failed, 1 error in 0.1s")]:
+            events = []
+            with patch.object(loop, "chat") as chat, patch.object(loop, "sh", return_value=result):
+                self.assertEqual(loop.agent("fake", task, "box", events.append, 1),
+                                 ("environment error", 0, 0))
+                chat.assert_not_called()
+                self.assertEqual(events[0]["status"], "environment error")
+
+    def test_matching_preflight_then_done(self):
+        task = {"test": "python -m pytest -q", "baseline": ["t.py::test_a[x y]"]}
+        baseline = "t.py::test_a[x y] FAILED [100%]\n1 failed in 0.2s"
+        with patch.object(loop, "chat", return_value=("DONE", 8)), \
+             patch.object(loop, "sh", side_effect=[(1, baseline), (0, "1 passed")]) as shell:
+            self.assertEqual(loop.agent("fake", task, "box", lambda e: None, 1), ("done", 1, 8))
+            self.assertEqual([c.args[0][2] for c in shell.call_args_list], ["box", "box"])
+
+    def test_subtest_failures_use_parent_name_and_count(self):
+        out = ("SUBFAILED(a=1) t.py::test_a - AssertionError\n"
+               "SUBFAILED(a=2) t.py::test_a - AssertionError\n2 failed")
+        self.assertEqual(loop.failure_names(1, out), ["t.py::test_a"])
+        self.assertEqual(loop.failure_names(1, out.replace("2 failed", "3 failed")), [])

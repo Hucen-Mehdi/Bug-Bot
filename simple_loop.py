@@ -10,7 +10,10 @@ from urllib.error import HTTPError
 URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 MAX_STEPS, MAX_SECONDS, MAX_USD = 40, 900, 2.0
 SKIP = {".git", "__pycache__", ".pytest_cache", "node_modules", ".hypothesis"}
-SYSTEM = """You fix one bug in the repository at /work, using a shell with no network.
+WORKSPACE = "/workspace"
+PYTHONPATH = "/workspace/src:/workspace"
+ENV = ["-w", WORKSPACE, "-e", "PYTHONPATH=" + PYTHONPATH]
+SYSTEM = """You fix one bug in the repository at /workspace, using a shell with no network.
 Each reply: a short thought, then EXACTLY ONE command block:
 ```bash
 command
@@ -85,8 +88,39 @@ def rate_limit_delay(error, fallback):
         return fallback
 
 
+def failure_names(code, output):
+    """Fail closed on collection errors, skipped reproduction or truncated IDs."""
+    if code != 1:
+        return []
+    lines = output.splitlines()
+    ids = [m[1] for line in lines if (m := re.fullmatch(
+        r"(.+?\.py::.+) FAILED(?:\s+\[\s*\d+%\])?\s*", line))]
+    # pytest reports each failing subtest separately under its parent node ID.
+    ids.extend(m[1] for line in lines if (m := re.match(
+        r"SUBFAILED(?:\(.*\))? (.+?\.py::.+?)(?: - |$)", line)))
+    count = re.search(r"\b(\d+) failed\b", lines[-1] if lines else "")
+    if not count or len(ids) != int(count[1]):
+        return []
+    if re.search(r"\b\d+ errors?\b", lines[-1]):
+        return []
+    return sorted(set(ids))
+
+
+def preflight(task, box, log):
+    expected = sorted(task.get("baseline") or [])
+    code, out = sh(["docker", "exec", box, "timeout", "120", "sh", "-c",
+                    task["test"] + " --verbosity=2"], 130)
+    actual = failure_names(code, out)
+    ok = bool(expected) and expected == actual
+    log({"event": "preflight", "expected": expected, "actual": actual,
+         "exit": code, "output": out, "status": "matched" if ok else "environment error"})
+    return ok
+
+
 def agent(model, task, box, log, price):
     """Run the loop inside container `box`. Returns (stop_reason, steps, tokens)."""
+    if not preflight(task, box, log):
+        return "environment error", 0, 0
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": f"Failing test command:\n{task['test']}"}]
     start, tokens, failures = time.time(), 0, 0
@@ -153,6 +187,7 @@ def main():
     ap.add_argument("task")
     ap.add_argument("--model", default="z-ai/glm-5.3-flash")
     ap.add_argument("--price", type=float, default=1.0, help="shadow USD per 1M tokens")
+    ap.add_argument("--baseline", type=Path, help="Recorded result JSON for this task")
     args = ap.parse_args()
     task = json.loads(Path(args.task).read_text(encoding="utf-8"))
     run = Path("runs") / f"{task['id']}-{int(time.time())}"
@@ -172,18 +207,26 @@ def main():
         must(git + ["checkout", "-q", task["parent_commit"]])
         must(git + ["checkout", "-q", task["fix_commit"], "--", *task["test_files"]])
         shutil.copytree(repo, work, ignore=shutil.ignore_patterns(".git"))  # hide history
-        must(["docker", "create", "--name", tag, "-w", "/work",
+        must(["docker", "create", "--name", tag, *ENV,
               "-e", "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0",
               task["image"], "sh", "-c", task["setup"]])
-        must(["docker", "cp", f"{work}/.", f"{tag}:/work"])
+        must(["docker", "cp", f"{work}/.", f"{tag}:/workspace"])
         must(["docker", "start", "-a", tag], 1200)
         must(["docker", "commit", tag, tag])
         must(["docker", "run", "-d", "--name", tag + "-box", "--network", "none",
               "--memory", "4g", "--pids-limit", "512", "--cap-drop", "ALL",
-              "--security-opt", "no-new-privileges", "-w", "/work", tag, "sleep", "3600"])
-        must(["docker", "cp", f"{tag}-box:/work", str(tmp / "before")])
+              "--security-opt", "no-new-privileges", *ENV, tag, "sleep", "3600"])
+        must(["docker", "cp", f"{tag}-box:/workspace", str(tmp / "before")])
+        if args.baseline:
+            record = json.loads(args.baseline.read_text(encoding="utf-8"))
+            task["baseline"] = record.get("baseline") if record.get("task") == task["id"] else []
+        elif "baseline" not in task:
+            code, out = sh(["docker", "run", "--rm", "--network", "none", *ENV,
+                            tag, "sh", "-c", task["test"] + " --verbosity=2"], 130)
+            task["baseline"] = failure_names(code, out)
+            log({"event": "baseline", "exit": code, "output": out})
         reason, steps, tokens = agent(args.model, task, tag + "-box", log, args.price)
-        must(["docker", "cp", f"{tag}-box:/work", str(tmp / "after")])
+        must(["docker", "cp", f"{tag}-box:/workspace", str(tmp / "after")])
 
         old, new = read_tree(tmp / "before"), read_tree(tmp / "after")
         changed = [p for p, data in new.items()
@@ -197,16 +240,16 @@ def main():
 
         # Score in a fresh container: only the changed source files are carried over.
         solved = False
-        if changed:
+        if changed and reason != "environment error":
             must(["docker", "create", "--name", tag + "-score", "--network", "none",
-                  "-w", "/work", tag, "sh", "-c", task["test"]])
+                  *ENV, tag, "sh", "-c", task["test"]])
             for p in changed:
-                must(["docker", "cp", str(tmp / "after" / p), f"{tag}-score:/work/{p}"])
+                must(["docker", "cp", str(tmp / "after" / p), f"{tag}-score:/workspace/{p}"])
             code, out = sh(["docker", "start", "-a", tag + "-score"], 600)
             (run / "score.log").write_text(out, encoding="utf-8")
             solved = code == 0
         result = {"task": task["id"], "model": args.model, "solved": solved, "stop": reason,
-                  "steps": steps, "tokens": tokens,
+                  "steps": steps, "tokens": tokens, "baseline": task["baseline"],
                   "shadow_usd": round(tokens * args.price / 1e6, 4),
                   "seconds": round(time.time() - begin, 1), "changed": changed}
         (run / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
