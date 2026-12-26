@@ -149,7 +149,21 @@ def preflight(task, box, log):
     return ok
 
 
-def agent(model, task, box, log, price):
+def output_allowance(cap_nano, spent_nano, prompt_tokens, input_rate, output_rate,
+                     maximum, minimum, log, margin=0):
+    """Integer nanodollars. Reserve uncached input before allocating output."""
+    reserved = prompt_tokens * input_rate
+    available = max(0, cap_nano - margin - spent_nano - reserved)
+    limit = min(maximum, available // output_rate)
+    if limit < minimum:
+        log(dict(event="cost_guard", cap_nano=cap_nano, spent_nano=spent_nano,
+                 input_reserved_nano=reserved, margin_nano=margin,
+                 affordable_output=limit, minimum=minimum, maximum=maximum))
+        return 0
+    return limit
+
+
+def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
     """Run the loop inside container `box`. Returns (stop_reason, steps, tokens)."""
     if not preflight(task, box, log):
         return "environment error", 0, 0
@@ -164,14 +178,20 @@ def agent(model, task, box, log, price):
         left = MAX_SECONDS - (time.time() - start)
         if left <= 0:
             return "time", step, tokens
-        if not edited and not reminded and (step > 20 or tokens >= TOKEN_LIMIT // 2):
+        # Tiered providers supply their own cumulative spend and per-request guard.
+        spent = cost_used() if cost_used is not None else tokens * price / 1e6
+        if spent >= cost_cap:
+            return "budget", step - 1, tokens
+        if not edited and not reminded and (step >= 10 or spent >= cost_cap / 2):
             messages.append({"role": "user", "content": REMINDER})
             reminded = True
-            log({"event": "edit_reminder", "after_step": step - 1, "tokens": tokens})
+            log({"event": "edit_reminder", "after_step": step - 1, "tokens": tokens,
+                 "spent_usd": spent, "cap_usd": cost_cap})
         sent = sum(len(m["content"]) for m in messages)
         if tokens + len(json.dumps(messages, ensure_ascii=False).encode()) + 8256 > TOKEN_LIMIT:
             return "token_limit", step - 1, tokens
-        if (tokens + sent / 3 + 8000) * price / 1e6 > MAX_USD:
+        if (tokens + sent / 3 + 8000) * price / 1e6 > MAX_USD or (
+                cost_used is None and spent + (sent / 3 + 8000) * price / 1e6 > cost_cap):
             return "budget", step, tokens
         try:
             reply, used = chat(model, messages, left)

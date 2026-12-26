@@ -14,13 +14,13 @@ class LoopTests(unittest.TestCase):
     def setUp(self):
         self.state = self.enterContext(patch.object(loop, "source_state", return_value="original"))
 
-    def run_agent(self, replies, results):
+    def run_agent(self, replies, results, **kwargs):
         self.events = []
         with patch.object(loop, "preflight", return_value=True), \
              patch.object(loop, "chat", side_effect=replies) as chat, \
              patch.object(loop, "sh", side_effect=results) as shell:
             result = loop.agent("fake", {"test": "pytest original"}, "box",
-                                self.events.append, 1)
+                                self.events.append, 1, **kwargs)
         self.commands = [c.args[0][-1] for c in shell.call_args_list]
         self.messages = chat.call_args.args[1]
         return result
@@ -74,21 +74,40 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(loop.failure_names(1, out), ["t.py::test_a"])
         self.assertEqual(loop.failure_names(1, out.replace("2 failed", "3 failed")), [])
 
-    def test_one_reminder_after_twenty_turns(self):
-        self.run_agent([("read", 5)] * 20 + [("read", 200000), ("DONE", 1)], [(0, "pass")])
+    def test_one_reminder_on_tenth_request(self):
+        self.run_agent([("read", 5)] * 9 + [("read", 110000), ("DONE", 1)],
+                       [(0, "pass")], cost_cap=0.20)
         events = [e for e in self.events if e.get("event") == "edit_reminder"]
-        self.assertEqual([e["after_step"] for e in events], [20])
+        self.assertEqual([e["after_step"] for e in events], [9])
         self.assertEqual(sum(m["content"] == loop.REMINDER for m in self.messages), 1)
 
-    def test_half_budget_first(self):
-        self.run_agent([("read", 200000), ("DONE", 1)], [(0, "pass")])
+    def test_half_cost_first_even_with_few_tokens(self):
+        cost = iter([0, .099, .1, .12])
+        self.run_agent([("read", 5)] * 3 + [("DONE", 1)], [(0, "pass")],
+                       cost_cap=.20, cost_used=lambda: next(cost))
+        self.assertEqual([e["after_step"] for e in self.events
+                          if e.get("event") == "edit_reminder"], [2])
+
+    def test_flat_rate_half_cost(self):
+        self.run_agent([("read", 50000), ("DONE", 1)], [(0, "pass")], cost_cap=.10)
         self.assertEqual(self.events[1]["after_step"], 1)
 
     def test_source_edit_suppresses_reminder(self):
         self.state.side_effect = ["original", "changed"]
-        self.run_agent([("```bash\nedit\n```", 200000), ("DONE", 1)], [(0, ""), (0, "pass")])
+        self.run_agent([("```bash\nedit\n```", 100000)] + [("read", 1)] * 9 +
+                       [("DONE", 1)], [(0, ""), (0, "pass")], cost_cap=.20)
         self.assertEqual(self.events[0]["event"], "first_source_edit")
         self.assertFalse(any(m["content"] == loop.REMINDER for m in self.messages))
+
+    def test_cost_guard_reserves_input_and_limits_output(self):
+        events = []
+        def limit(spent):
+            return loop.output_allowance(100000000, spent, 16807, 1320, 3960,
+                                         6000, 900, events.append, 1000000)
+        self.assertEqual(limit(73467416), 0)
+        self.assertEqual(events[0]["affordable_output"], 845)
+        self.assertEqual(limit(0), 6000)
+        self.assertEqual(limit(70000000), 1720)
 
     def test_go_names_and_build_failure(self):
         task = {"language": "go", "test": "go test ."}
