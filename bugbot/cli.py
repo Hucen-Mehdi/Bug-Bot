@@ -41,10 +41,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--publish-pr", action="store_true", help="after a verified fix, commit it to a new branch and open a pull request (requires the gh CLI)")
     run.add_argument("--pr-base", default="main", help="base branch for the pull request (default: main)")
 
-    scan = sub.add_parser("scan", help="reproduce a test failure twice without a model")
-    scan.add_argument("repo_url")
-    scan.add_argument("--offline-deps", action="store_true", help="skip network dependency setup")
-    scan.add_argument("--python-image", help="local image containing pytest for offline dependencies")
+    for name, help_text in (("scan", "reproduce failures twice without a model"),
+                            ("repair", "repair a confirmed failure from a repository URL")):
+        scan = sub.add_parser(name, help=help_text)
+        scan.add_argument("repo_url")
+        scan.add_argument("--offline-deps", action="store_true", help="skip network dependency setup")
+        scan.add_argument("--python-image", help="local image containing pytest for offline dependencies")
 
     inspect_cmd = sub.add_parser("inspect", help="list the source files Bug-Bot would consider in a local checkout")
     inspect_cmd.add_argument("path", nargs="?", default=".", help="repository path (default: current directory)")
@@ -95,9 +97,14 @@ def main(argv=None) -> int:
         parser.print_help()
         return 2
     try:
-        if args.command == "scan":
+        if args.command in {"scan", "repair"}:
             from bugbot.repository.scan import cached_images, scan_repository
             images = cached_images(args.python_image) if args.offline_deps else None
+            if args.command == "repair":
+                from bugbot.core.repo_repair import repair_repository
+                report = repair_repository(args.repo_url, Settings.from_env(), local_images=images)
+                print(json.dumps(report, indent=2))
+                return 0 if report["status"] in {"verified", "no_reproduced_failure"} else 1
             report = scan_repository(args.repo_url, local_images=images)
             print(json.dumps(report, indent=2))
             return 0 if all(row["status"] in {"tests_passed", "reproduced"}
@@ -175,6 +182,13 @@ def main(argv=None) -> int:
         if args.command == "resume":
             from bugbot.storage.state import RunStateStore
             settings = Settings.from_env()
+            if not re.fullmatch("[0-9a-f]{32}", args.run_id):
+                raise BugBotError("Invalid run ID.")
+            if (settings.workspace_root / "v2" / args.run_id / "run.sqlite").is_file():
+                from bugbot.core.repo_repair import resume_repair
+                report = resume_repair(args.run_id, settings)
+                print(json.dumps(report, indent=2))
+                return 0 if report["status"] == "verified" else 1
             state = RunStateStore.load(settings.workspace_root / "runs-state", args.run_id)
             print(json.dumps(state, indent=2, default=str))
             if state.get("status") == "completed":

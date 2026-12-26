@@ -6,9 +6,9 @@ import re
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 from uuid import uuid4
 
 from bugbot.core.errors import BugBotError
@@ -143,9 +143,9 @@ def _node_results(output: str) -> list[tuple[bool, str, bool]]:
     return rows
 
 
-def passed_tests(language: str, result: TestResult) -> set[str]:
+def passed_tests(language: str, result: TestResult, *, require_success: bool = True) -> set[str]:
     """Extract explicit passes, excluding skip and todo records."""
-    if result.return_code != 0 or result.timed_out:
+    if result.timed_out or (require_success and result.return_code != 0):
         return set()
     if language == "go":
         return set(_go_cases(_go_events(result.stdout), "pass"))
