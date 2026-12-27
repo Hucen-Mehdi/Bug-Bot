@@ -483,6 +483,24 @@ def regression_feedback(task, diff, output):
                 previously_fixed=sorted(set(task["baseline"]).intersection(named_passes(task, 1, output))))
 
 
+class InvalidReply(TimeoutError):
+    """An unreadable response has unknown usage, like a lost response."""
+
+
+def validate_reply(data):
+    try:
+        choice = data["choices"][0]
+        usage = data["usage"]
+        counts = [usage[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens")]
+        if (not all(type(n) is int and n >= 0 for n in counts)
+                or not 0 <= usage.get("prompt_cache_hit_tokens", 0) <= counts[0]
+                or not isinstance(choice["message"].get("content") or "", str)
+                or not isinstance(choice["finish_reason"], str)):
+            raise ValueError
+    except (AttributeError, TypeError, ValueError, IndexError, KeyError) as err:
+        raise InvalidReply("Invalid response structure") from err
+
+
 class DeepSeekBudget:
     """Per-run nanodollar ledger. Reasoning is part of completion_tokens."""
     def __init__(self, cap, log):
@@ -545,7 +563,8 @@ class DeepSeekBudget:
         self.log(dict(event="request", max_tokens=limit, input_bound=prompt))
         try:
             data = timed_json(req, min(240, left))
-        except TimeoutError:
+            validate_reply(data)
+        except (TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as error:
             # A late response cannot execute a command. It may still be billed.
             charge = uncached * prompt + output * limit
             self.held += charge
@@ -553,6 +572,8 @@ class DeepSeekBudget:
             self.timeouts += 1
             self.log(dict(event="timeout_reserve", held_nano=charge,
                           remaining_nano=self.cap-self.spent))
+            if not isinstance(error, TimeoutError):
+                raise InvalidReply("Unreadable response") from error
             raise
         usage = data["usage"]
         self.prompt_tokens = usage["prompt_tokens"]
@@ -605,6 +626,10 @@ def investigate(budget, box, evidence, left, log):
     while turns < 6 and left() > 20:
         try:
             result = budget.request(history, left(), ceiling=ceiling)
+        except InvalidReply:
+            turns += 1
+            log(dict(event="investigation_handoff", step=turns, api_error="InvalidReply"))
+            break
         except TimeoutError:
             turns += 1
             log(dict(event="investigation_timeout", step=turns, api_error="TimeoutError"))
@@ -668,6 +693,55 @@ def editor_prompt(prompt, language):
     return prompt
 
 
+class RepairProgress:
+    def __init__(self, task):
+        self.remaining = set(task.get("baseline", []))
+        self.passing = Counter(task.get("passing", []))
+        self.reads = 0
+        self.focus = Counter()
+        self.improved = 0
+
+    def observe(self, command, changed):
+        if changed:
+            self.reads = 0
+            self.focus.clear()
+            return False
+        if re.match(r"\s*(sed|cat|grep|head|tail|rg|nl|awk|ls|find|pwd)\b", command):
+            self.reads += 1
+            self.focus.update(set(re.findall(r"[\w./-]+\.(?:go|js|ts|py)\b", command)))
+        if self.reads >= 5 or max(self.focus.values(), default=0) >= 3:
+            self.reads = 0
+            self.focus.clear()
+            return True
+        return False
+
+    def assess(self, failed, passed, step):
+        red, green = set(failed), Counter(passed)
+        if (red - self.remaining or self.passing - green or
+                Counter(self.remaining - red) - green or red.intersection(green)):
+            return "regression"
+        if red == self.remaining:
+            return "unchanged"
+        self.remaining, self.passing, self.improved = red, green, step
+        return "improved"
+
+    def extension(self, step, left, budget):
+        if not self.improved or step - self.improved > 10 or left < 60:
+            return 0
+        return min(8, int(left // 30), (budget.cap - budget.spent) // 10000000)
+
+
+def restore_source(box, best, current):
+    with tempfile.TemporaryDirectory() as tmp:
+        for path, data in best.items():
+            if current.get(path) != data:
+                local = Path(tmp) / "source"
+                local.write_bytes(data)
+                must(["docker", "cp", str(local), f"{box}:/workspace/{path}"], 20)
+    if container_tree(box) != best:
+        raise ValueError("Rollback failed verification")
+
+
 def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
     """Run the loop inside container `box`. Returns (stop_reason, steps, tokens)."""
     evidence = dict(test=task["test"], excerpts=[])
@@ -715,7 +789,12 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
         except Exception as exc:
             log({"event": "investigation_error", "api_error": type(exc).__name__})
             return "api_error", step, tokens
-    while step < MAX_STEPS:
+    progress = RepairProgress(task)
+    track = paid and task.get("language") == "go" and progress.remaining
+    best = container_tree(box) if track else None
+    state = initial
+    limit = MAX_STEPS
+    while step < limit:
         step += 1
         left = MAX_SECONDS - (time.time() - start)
         if left <= 0:
@@ -769,10 +848,10 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
                 continue
             if paid:
                 if isinstance(exc, TimeoutError) and paid.timeouts == 1 and (
-                        MAX_SECONDS - (time.time() - start) > 20 and step < MAX_STEPS):
-                    log({"step": step, "api_error": "TimeoutError", "event": "timeout_recovery"})
+                        MAX_SECONDS - (time.time() - start) > 20 and step < limit):
+                    log({"step": step, "api_error": type(exc).__name__, "event": "timeout_recovery"})
                     messages.append({"role": "user", "content":
-                        "The previous request timed out. No command was applied. Use the current "
+                        "The previous request timed out or was unreadable. No command was applied. Use the current "
                         "workspace and latest failures. Return one concise corrective command."})
                     continue
                 log({"step": step, "api_error": type(exc).__name__})
@@ -799,7 +878,11 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
         else:
             command = found.group(1)
         code, out = sh(["docker", "exec", box, "timeout", "120", "sh", "-c", command], 130)
-        if not edited and source_state(box) != initial:
+        previous = state
+        if track or not edited:
+            state = source_state(box)
+        changed = previous != state
+        if not edited and state != initial:
             edited = True
             log({"event": "first_source_edit", "step": step})
         log({"step": step, "reply": reply, "exit": code, "output": clip(out),
@@ -813,6 +896,40 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
             messages[-1]["content"] = f"exit {code}\n{go_diagnostics(out)}\n{clip(out, 1500)}"
         if paid and not edited:
             messages[-1]["content"] += "\nNo source edit detected. Implement your best supported fix now."
+        if paid and progress.observe(command, changed):
+            messages[-1]["content"] += (
+                "\nRepeated reads without edits. Use the evidence already collected. "
+                "Your next command must make one targeted source change and run the test. "
+                "Do not read the same file again.")
+            log(dict(event="redirect_reads", step=step))
+        if track and changed:
+            current = container_tree(box)
+            source_changes(task, best, best, current)
+            rc, report = sh(["docker", "exec", box, "timeout", "120", "sh", "-c",
+                             check_command(task)], 130)
+            red = named_failures(task, rc, report)
+            green = named_passes(task, rc, report)
+            status = (progress.assess(red, green, step) if red or verified(task, rc, report)
+                      else "regression")
+            log(dict(event="patch_check", step=step, status=status, failed=red,
+                     passed=len(green), diagnostics=go_diagnostics(report)))
+            if status == "improved":
+                best = current
+                if not red:
+                    return "done", step, tokens
+            elif status == "regression":
+                restore_source(box, best, current)
+                state = source_state(box)
+            messages[-1]["content"] = (
+                f"Full suite: {status}. " + ("Rolled back to best source. " if status == "regression" else "")
+                + "Preserve passing tests. Remaining targets: "
+                + json.dumps(failure_summary(sorted(progress.remaining))) + "\n"
+                + (go_diagnostics(report) or clip(report, 1800)))
+        if paid and step == limit == MAX_STEPS:
+            extra = progress.extension(step, MAX_SECONDS - (time.time() - start), paid)
+            if extra:
+                limit += extra
+                log(dict(event="step_extension", extra=extra))
         # keep the context small: shorten old outputs
         if sum(len(m["content"]) for m in messages) > 100_000:
             for m in messages[2:-8]:
