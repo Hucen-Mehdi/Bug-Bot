@@ -465,7 +465,7 @@ def compact_fixer(messages, size):
         result[1]["content"] = json.dumps(packet)
     recent = messages[2:]
     last_error = next((i for i in reversed(range(len(recent))) if
-                       re.match(r"exit [1-9]|exit 0\n.*--- FAIL:", recent[i]["content"], re.S)), -1)
+                       re.match(r"Full suite:|exit [1-9]|exit 0\n.*--- FAIL:", recent[i]["content"], re.S)), -1)
     for i, m in enumerate(recent):
         if i >= len(recent)-3 or i in (last_error, last_error-1) or m["content"] == REMINDER:
             result.append(dict(m, content=clip(m["content"], size if i == last_error or
@@ -557,12 +557,16 @@ class DeepSeekBudget:
             return None
         payload = dict(model="deepseek-v4-pro", messages=messages, max_tokens=limit,
                        thinking={"type": "enabled"}, reasoning_effort="high", stream=False)
-        req = urllib.request.Request("https://api.deepseek.com/chat/completions",
-            json.dumps(payload).encode(), headers={"Content-Type": "application/json",
-            "Authorization": "Bearer " + os.environ["DEEPSEEK_API_KEY"]})
         self.log(dict(event="request", max_tokens=limit, input_bound=prompt))
         try:
-            data = timed_json(req, min(240, left))
+            if os.environ.get("BUGBOT_DEEPSEEK_TRANSPORT") == "openmo-stream":
+                from openmo_stream import send
+                data = send(payload, min(240, left))
+            else:
+                req = urllib.request.Request("https://api.deepseek.com/chat/completions",
+                    json.dumps(payload).encode(), headers={"Content-Type": "application/json",
+                    "Authorization": "Bearer " + os.environ["DEEPSEEK_API_KEY"]})
+                data = timed_json(req, min(240, left))
             validate_reply(data)
         except (TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as error:
             # A late response cannot execute a command. It may still be billed.
