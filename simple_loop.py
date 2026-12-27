@@ -3,6 +3,7 @@ Usage: python simple_loop.py benchmarks/tasks/<id>.json [--model ID]
 Set DEEPSEEK_API_KEY for deepseek-v4-pro, otherwise NVIDIA_API_KEY. Python standard library only.
 """
 import argparse, difflib, json, os, re, shutil, subprocess, tempfile, time, urllib.request, uuid
+from collections import Counter
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.error import HTTPError
@@ -109,16 +110,104 @@ def failure_names(code, output):
     return sorted(set(ids))
 
 
+def extra_test_dependencies(repo, task):
+    """Use only missing registry dev dependencies introduced with JS regression tests."""
+    if task.get("language") != "javascript":
+        return []
+    manifest = Path(repo) / "package.json"
+    current = json.loads(manifest.read_text(encoding="utf-8"))
+    fixed = json.loads(must(["git", "-C", str(repo), "show",
+                             task["fix_commit"] + ":package.json"]))
+    present = set(current.get("devDependencies", {})) | set(current.get("dependencies", {}))
+    additions = []
+    for name, version in fixed.get("devDependencies", {}).items():
+        if name in present:
+            continue
+        if not re.fullmatch(r"(?:@[\w.-]+/)?[a-zA-Z0-9_][\w.-]*", name) or not re.fullmatch(
+                r"[~^]?\d+(?:\.\d+){0,2}(?:-[\w.-]+)?", version):
+            raise ValueError("Unsupported test dependency specifier")
+        additions.append(name + "@" + version)
+    return additions
+
+
 def check_command(task):
-    return task["test"] if task.get("language") == "go" else task["test"] + " --verbosity=2"
+    cmd = task["test"]
+    if task.get("language") == "javascript":
+        if cmd.startswith("npx mocha "):
+            return cmd + " --reporter json"
+        return cmd
+    return cmd if task.get("language") == "go" else cmd + " --verbosity=2"
+
+
+def javascript_cases(task, code, out):
+    """Return failing and passing IDs only for complete, unambiguous test reports."""
+    if code not in range(0, 126):
+        return [], []
+    if task["test"].startswith("npx mocha "):
+        try:
+            report = json.loads(out)
+            failed = [item["fullTitle"] for item in report["failures"]]
+            passed = [item["fullTitle"] for item in report["passes"]]
+            stats = report["stats"]
+            if (stats["failures"] != len(failed) or stats["passes"] != len(passed)
+                    or stats["tests"] != len(failed) + len(passed) + stats["pending"]):
+                return [], []
+        except (ValueError, KeyError, TypeError):
+            return [], []
+    elif task["test"].startswith("node --test "):
+        if not out.startswith("TAP version ") or re.search(
+                r"(?m)^\s*(?:Bail out!|code: 'MODULE_NOT_FOUND'|# cancelled [1-9])", out):
+            return [], []
+        failed, passed = [], []
+        # Node prints suite status as well as each leaf. Only leaves count as tests.
+        blocks = re.split(r"(?m)(?=^[ ]*(?:not )?ok \d+ - )", out)
+        for block in blocks[1:]:
+            match = re.match(r" *(not )?ok \d+ - (.+)", block)
+            if not match or re.search(r"(?m)^\s+type: 'suite'$", block):
+                continue
+            if re.search(r" # (?:SKIP|TODO)\b", match[2], re.I):
+                continue
+            if match[1] and "code: 'ERR_TEST_FAILURE'" in block:
+                return [], []
+            (failed if match[1] else passed).append(match[2])
+        if not (re.search(rf"^# fail {len(failed)}$", out, re.M)
+                and re.search(rf"^# pass {len(passed)}$", out, re.M)):
+            return [], []
+    else:
+        return [], []
+    names = failed + passed
+    if (bool(code) != bool(failed) or not all(isinstance(n, str) and n for n in names)
+            or len(failed) != len(set(failed)) or set(failed).intersection(passed)):
+        return [], []
+    return sorted(failed), sorted(passed)
 
 
 def named_failures(task, code, out):
+    if task.get("language") == "javascript":
+        return javascript_cases(task, code, out)[0]
     if task.get("language") != "go":
         return failure_names(code, out)
     if code != 1 or "[build failed]" in out or "setup failed" in out:
         return []
     return sorted(set(re.findall(r"^\s*--- FAIL: (\S+)", out, re.M)))
+
+
+def named_passes(task, code, out):
+    if task.get("language") == "javascript":
+        return javascript_cases(task, code, out)[1]
+    if task.get("language") == "go":
+        return sorted(set(re.findall(r"^\s*--- PASS: (\S+)", out, re.M)))
+    return []
+
+
+def verified(task, code, out):
+    if code != 0:
+        return False
+    if task.get("language") not in ("go", "javascript"):
+        return True
+    expected = Counter(task.get("baseline", []))
+    required = expected + Counter(task.get("passing", []))
+    return bool(expected) and not (required - Counter(named_passes(task, code, out)))
 
 
 def source_state(box):
@@ -136,7 +225,8 @@ def prepared_env(image):
                  "sh", "-c", 'printf %s "$PATH"']).strip()
     if not path:
         raise RuntimeError("environment error: empty PATH")
-    return [*ENV, "-e", "PATH=" + path]
+    return [*ENV, "-e", "PATH=" + path, "-e", "npm_config_offline=true",
+            "-e", "GOFLAGS=-count=1 -v", "-e", "GOPROXY=off", "-e", "GOTOOLCHAIN=local"]
 
 
 def preflight(task, box, log):
@@ -145,6 +235,8 @@ def preflight(task, box, log):
                     check_command(task)], 130)
     actual = named_failures(task, code, out)
     ok = bool(expected) and expected == actual
+    if ok and task.get("language") in ("go", "javascript"):
+        task["passing"] = named_passes(task, code, out)
     log({"event": "preflight", "expected": expected, "actual": actual,
          "exit": code, "output": out, "status": "matched" if ok else "environment error"})
     return ok
@@ -294,6 +386,16 @@ def investigate(budget, box, evidence, left, log):
                          {"role": "user", "content": json.dumps(packet)}]
 
 
+def editor_prompt(prompt, language):
+    if language == "javascript":
+        return prompt.replace("a Python heredoc", "a node heredoc").replace(
+            "a python heredoc with str.replace", "a node heredoc with fs.readFileSync and fs.writeFileSync")
+    if language == "go":
+        return prompt.replace("Python heredoc", "python3 heredoc").replace(
+            "python heredoc", "python3 heredoc")
+    return prompt
+
+
 def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
     """Run the loop inside container `box`. Returns (stop_reason, steps, tokens)."""
     evidence = dict(test=task["test"], excerpts=[])
@@ -301,10 +403,15 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
         log(event)
         if event.get("event") == "preflight":
             output = event["output"].split(" FAILURES ", 1)[-1]
+            if task.get("language") == "javascript" and task["test"].startswith("npx mocha "):
+                try:
+                    output = json.dumps(json.loads(output)["failures"], ensure_ascii=False)
+                except (ValueError, KeyError, TypeError):
+                    pass
             evidence.update(failures=event["actual"], traceback=clip(output, 14000))
     if not preflight(task, box, capture):
         return "environment error", 0, 0
-    messages = [{"role": "system", "content": SYSTEM},
+    messages = [{"role": "system", "content": editor_prompt(SYSTEM, task.get("language"))},
                 {"role": "user", "content": f"Failing test command:\n{task['test']}"}]
     paid = None
     if model == "deepseek-v4-pro":
@@ -320,6 +427,7 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
         try:
             step, tokens, messages = investigate(
                 paid, box, evidence, lambda: MAX_SECONDS - (time.time() - start), log)
+            messages[0]["content"] = editor_prompt(messages[0]["content"], task.get("language"))
         except Exception as exc:
             log({"event": "investigation_error", "api_error": type(exc).__name__})
             return "api_error", step, tokens
@@ -395,7 +503,11 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
             messages += [{"role": "assistant", "content": reply or "(empty)"},
                          {"role": "user", "content": "Send one ```bash block, or DONE."}]
             continue
-        command = task["test"] if verifying else found.group(1)
+        if verifying:
+            command = (check_command(task) if task.get("language") in ("go", "javascript")
+                       else task["test"])
+        else:
+            command = found.group(1)
         code, out = sh(["docker", "exec", box, "timeout", "120", "sh", "-c", command], 130)
         if not edited and source_state(box) != initial:
             edited = True
@@ -403,7 +515,7 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
         log({"step": step, "reply": reply, "exit": code, "output": clip(out),
              "done_check": verifying})
         print(f"  step {step}: exit {code}: {command.splitlines()[0][:80]}", flush=True)
-        if verifying and code == 0:
+        if verifying and verified(task, code, out):
             return "done", step, tokens
         messages += [{"role": "assistant", "content": reply},
                      {"role": "user", "content": f"exit {code}\n{clip(out)}"}]
@@ -444,9 +556,13 @@ def main():
         must(git + ["checkout", "-q", task["parent_commit"]])
         must(git + ["checkout", "-q", task["fix_commit"], "--", *task["test_files"]])
         shutil.copytree(repo, work, ignore=shutil.ignore_patterns(".git"))  # hide history
+        setup = task["setup"].replace("pip install -q -e . || true", "pip install -q -e .")
+        extras = extra_test_dependencies(repo, task)
+        if extras:
+            setup += " && npm install --no-save --ignore-scripts --legacy-peer-deps --no-audit --no-fund " + " ".join(extras)
         must(["docker", "create", "--name", tag, *ENV,
               "-e", "SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0",
-              task["image"], "sh", "-c", task["setup"].replace("pip install -q -e . || true", "pip install -q -e .")])
+              task["image"], "sh", "-c", setup])
         must(["docker", "cp", f"{work}/.", f"{tag}:/workspace"])
         must(["docker", "start", "-a", tag], 1200)
         image = must(["docker", "commit", tag, tag]).strip()
@@ -480,12 +596,12 @@ def main():
         solved = False
         if changed and reason != "environment error":
             must(["docker", "create", "--name", tag + "-score", "--network", "none",
-                  *runtime, image, "sh", "-c", task["test"]])
+                  *runtime, image, "sh", "-c", check_command(task)])
             for p in changed:
                 must(["docker", "cp", str(tmp / "after" / p), f"{tag}-score:/workspace/{p}"])
             code, out = sh(["docker", "start", "-a", tag + "-score"], 600)
             (run / "score.log").write_text(out, encoding="utf-8")
-            solved = code == 0
+            solved = verified(task, code, out)
         result = {"task": task["id"], "model": args.model, "solved": solved, "stop": reason,
                   "steps": steps, "tokens": tokens, "baseline": task["baseline"],
                   "shadow_usd": round(tokens * args.price / 1e6, 4),
