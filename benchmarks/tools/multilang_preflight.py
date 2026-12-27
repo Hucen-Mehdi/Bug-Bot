@@ -14,6 +14,7 @@ from bugbot.repository.manager import clone_repository
 
 
 TASKS = (
+    "js-dayjs-dad46e6", "js-lodash-879aaa9", "js-node-semver-046da7f", "js-slugify-8d8c538",
     "js-body-parser-2322e11", "js-cookie-e100428", "js-range-parser-f4bf173",
     "js-debug-cac39b1", "js-commander-a6bcd2e", "go-go-humanize-40736da",
     "go-go-version-c6a3b57", "go-mapstructure-edc5649", "go-mux-976b536", "go-schema-8285576",
@@ -107,7 +108,7 @@ def check(task, dest, snapshots):
             return dict(row, stage="agent", exit=code)
         # Upstream control runs after destroying the agent, in a separate container.
         fixed = Path(temp) / "upstream-checkout"
-        subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach", "-q",
+        subprocess.run(["git", "-C", str(root), "-c", "core.eol=lf", "worktree", "add", "--detach", "-q",
                         str(fixed), task["fix_commit"]],
                        timeout=60, check=True, capture_output=True)
         if any((fixed/n).read_bytes() != data for n, data in tests.items()):

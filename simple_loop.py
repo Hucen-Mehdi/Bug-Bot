@@ -170,6 +170,11 @@ def check_command(task):
     if task.get("language") == "javascript":
         if cmd.startswith("npx mocha "):
             return cmd + " --reporter json"
+        if re.fullmatch(r"node [\w./-]+\.js", cmd):
+            # Subscribe to QUnit events without changing tests or their argv.
+            return r"""node -e 'require("qunit-extras").testDone(t=>console.log("\nQUNIT "+JSON.stringify([t.module,t.name,t.failed])));require(process.argv[1])' "$PWD/""" + cmd[5:] + '"'
+        if cmd.startswith("npx jest "):
+            return cmd + " --runInBand --json"
         return cmd
     return cmd if task.get("language") == "go" else cmd + " --verbosity=2"
 
@@ -188,6 +193,73 @@ def javascript_cases(task, code, out):
                     or stats["tests"] != len(failed) + len(passed) + stats["pending"]):
                 return [], []
         except (ValueError, KeyError, TypeError):
+            return [], []
+    elif task["test"].startswith("node ") and not task["test"].startswith("node --test "):
+        failed, passed = [], []
+        summary = re.findall(r"PASS: (\d+) +FAIL: (\d+) +TOTAL: (\d+)", out)
+        try:
+            (green, red, total), = summary
+            failures = 0
+            for line in out.splitlines():
+                if line.startswith("QUNIT "):
+                    module, name, count = json.loads(line[6:])
+                    failures += count
+                    (failed if count else passed).append(f"{module} / {name}")
+            if int(red) != failures or int(total) != int(green) + failures:
+                return [], []
+        except (ValueError, TypeError):
+            return [], []
+    elif task["test"].startswith("npx jest "):
+        try:
+            reports = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+            report, = reports
+            suites = report["testResults"]
+            cases = [case for suite in suites for case in suite["assertionResults"]]
+            failed = [c["fullName"] for c in cases if c["status"] == "failed"]
+            passed = [c["fullName"] for c in cases if c["status"] == "passed"]
+            if (report["numRuntimeErrorTestSuites"] or report["numTotalTests"] != len(cases)
+                    or report["numFailedTests"] != len(failed)
+                    or report["numPassedTests"] != len(passed)
+                    or report["success"] != (code == 0)):
+                return [], []
+        except (ValueError, KeyError, TypeError):
+            return [], []
+    elif task["test"].startswith("npx tap "):
+        if not out.startswith("TAP version ") or re.search(r"(?m)^\s*Bail out!", out):
+            return [], []
+        # Each nested suite has its own plan. Count leaf assertions only.
+        stack = [[None, 0, None, False]]
+        failed, passed = [], []
+        for line in out.splitlines():
+            depth = len(stack) - 1
+            if line.startswith("    " * depth + "# Subtest: "):
+                stack.append([line.strip()[11:], 0, None, False])
+                continue
+            plan = re.fullmatch(r"( *)1\.\.(\d+)", line)
+            if plan:
+                if len(plan[1]) != depth * 4 or stack[-1][2] is not None:
+                    return [], []
+                stack[-1][2] = int(plan[2])
+                continue
+            result = re.fullmatch(r"( *)(not )?ok (\d+) - (.+)", line)
+            if not result:
+                continue
+            red = bool(result[2])
+            name = result[4].split(" # time=")[0]
+            if len(result[1]) == depth * 4:
+                label = " / ".join([frame[0] for frame in stack[1:]] + [name])
+                (failed if red else passed).append(label)
+            elif depth and len(result[1]) == (depth - 1) * 4:
+                title, seen, expected, errors = stack.pop()
+                if name != title or seen != expected or red != errors:
+                    return [], []
+            else:
+                return [], []
+            stack[-1][1] += 1
+            stack[-1][3] |= red
+            if stack[-1][1] != int(result[3]):
+                return [], []
+        if len(stack) != 1 or stack[0][1] != stack[0][2]:
             return [], []
     elif task["test"].startswith("node --test "):
         if not out.startswith("TAP version ") or re.search(
