@@ -6,6 +6,8 @@ import io
 import tarfile
 import argparse, difflib, json, os, re, shutil, subprocess, tempfile, time, urllib.request, uuid
 from collections import Counter
+from concurrent.futures import Future
+from threading import Thread
 from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError
@@ -298,6 +300,40 @@ def deepseek_rates(now):
     return 660, 22, 1980
 
 
+def timed_json(request, timeout):
+    """Bound the whole response, including a slow trickle of bytes."""
+    future = Future()
+
+    def receive():
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                future.set_result(json.load(response))
+        except Exception as exc:
+            if isinstance(getattr(exc, "reason", exc), TimeoutError):
+                exc = TimeoutError("provider timeout")
+            future.set_exception(exc)
+
+    Thread(target=receive, daemon=True).start()
+    return future.result(timeout=timeout)
+
+
+def go_diagnostics(output):
+    """Keep failure locations even when verbose output is clipped."""
+    lines = [line for line in output.splitlines()
+             if re.search(r"--- FAIL: |\.go:\d+:|^panic:", line)]
+    return clip("\n".join(lines), 4500)
+
+
+def regression_feedback(task, diff, output):
+    failures = named_failures(task, 1, output)
+    regressions = sorted(set(failures).intersection(task["passing"]))
+    if not regressions:
+        return {}
+    return dict(rejected_diff=clip(diff, 5000), regressions=regressions,
+                diagnostics=go_diagnostics(output) if task["language"] == "go" else clip(output),
+                previously_fixed=sorted(set(task["baseline"]).intersection(named_passes(task, 1, output))))
+
+
 class DeepSeekBudget:
     """Per-run nanodollar ledger. Reasoning is part of completion_tokens."""
     def __init__(self, cap, log):
@@ -306,6 +342,8 @@ class DeepSeekBudget:
         self.prefix = []
         self.prompt_tokens = 0
         self.log = log
+        self.timeouts = 0
+        self.held = 0
 
     def request(self, messages, left, *, ceiling=None):
         uncached, cached, output = deepseek_rates(time.time())
@@ -314,7 +352,13 @@ class DeepSeekBudget:
         suffix = messages[len(self.prefix):] if same else messages
         prompt = self.prompt_tokens if same else 0
         prompt += len(json.dumps(suffix, ensure_ascii=False).encode()) + 32 * len(suffix) + 512
-        limit = output_allowance(min(self.cap, ceiling or self.cap), self.spent, prompt, uncached, output,
+        cap = min(self.cap, ceiling or self.cap)
+        if not self.timeouts and ceiling is None:
+            # Hold back a second input and a useful completion on the first timeout.
+            reserve = min((cap - self.spent) // 2, uncached * (prompt + 512) + output * 6000)
+            if cap - self.spent - reserve >= uncached * prompt + output * 900 + 1000000:
+                cap -= reserve
+        limit = output_allowance(cap, self.spent, prompt, uncached, output,
                                  min(384000, 1000000 - prompt), 1, self.log, 1000000)
         if not limit:
             return None
@@ -324,15 +368,24 @@ class DeepSeekBudget:
             json.dumps(payload).encode(), headers={"Content-Type": "application/json",
             "Authorization": "Bearer " + os.environ["DEEPSEEK_API_KEY"]})
         self.log(dict(event="request", max_tokens=limit, input_bound=prompt))
-        with urllib.request.urlopen(req, timeout=min(160, left)) as response:
-            data = json.load(response)
+        try:
+            data = timed_json(req, min(160, left))
+        except TimeoutError:
+            # A late response cannot execute a command. It may still be billed.
+            charge = uncached * prompt + output * limit
+            self.held += charge
+            self.spent += charge
+            self.timeouts += 1
+            self.log(dict(event="timeout_reserve", held_nano=charge,
+                          remaining_nano=self.cap-self.spent))
+            raise
         usage = data["usage"]
         self.prompt_tokens = usage["prompt_tokens"]
         hits = usage.get("prompt_cache_hit_tokens", 0)
         self.spent += (self.prompt_tokens - hits) * uncached + hits * cached + usage["completion_tokens"] * output
         self.prefix = [m.copy() for m in messages]
         choice = data["choices"][0]
-        self.log(dict(event="usage", usage=usage, spent_nano=self.spent, finish=choice["finish_reason"]))
+        self.log(dict(event="usage", usage=usage, spent_nano=self.spent-self.held, finish=choice["finish_reason"]))
         text = choice["message"].get("content") or ""
         return text, usage["total_tokens"], choice["finish_reason"] == "length" or not text.strip()
 
@@ -377,6 +430,10 @@ def investigate(budget, box, evidence, left, log):
     while turns < 6 and left() > 20:
         try:
             result = budget.request(history, left(), ceiling=ceiling)
+        except TimeoutError:
+            turns += 1
+            log(dict(event="investigation_timeout", step=turns, api_error="TimeoutError"))
+            break
         except HTTPError as exc:
             if exc.code != 429:
                 raise
@@ -441,9 +498,16 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
                     output = json.dumps(json.loads(output)["failures"], ensure_ascii=False)
                 except (ValueError, KeyError, TypeError):
                     pass
+            if task.get("language") == "go":
+                output = go_diagnostics(output) or output
             evidence.update(failures=event["actual"], traceback=clip(output, 14000))
     if not preflight(task, box, capture):
         return "environment error", 0, 0
+    prior = task.get("previous_attempt")
+    if prior:
+        feedback = regression_feedback(task, prior["diff"], prior["output"])
+        if feedback:
+            evidence["prior_attempt"] = feedback
     messages = [{"role": "system", "content": editor_prompt(SYSTEM, task.get("language"))},
                 {"role": "user", "content": f"Failing test command:\n{task['test']}"}]
     paid = None
@@ -461,6 +525,11 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
             step, tokens, messages = investigate(
                 paid, box, evidence, lambda: MAX_SECONDS - (time.time() - start), log)
             messages[0]["content"] = editor_prompt(messages[0]["content"], task.get("language"))
+            if "prior_attempt" in evidence:
+                messages[0]["content"] += (
+                    " Prior attempt evidence refers to a rejected patch, not current source. "
+                    "Start from the clean checkout. Use a distinct hypothesis, preserve the original "
+                    "fix's intended behavior and pass every listed regression and the full test command.")
         except Exception as exc:
             log({"event": "investigation_error", "api_error": type(exc).__name__})
             return "api_error", step, tokens
@@ -517,7 +586,13 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
                 step -= 1  # a rejected request did not produce a model turn
                 continue
             if paid:
-                # Unknown bill on a transport failure. Do not risk another charge.
+                if isinstance(exc, TimeoutError) and paid.timeouts == 1 and (
+                        MAX_SECONDS - (time.time() - start) > 20 and step < MAX_STEPS):
+                    log({"step": step, "api_error": "TimeoutError", "event": "timeout_recovery"})
+                    messages.append({"role": "user", "content":
+                        "The previous request timed out. No command was applied. Use the current "
+                        "workspace and latest failures. Return one concise corrective command."})
+                    continue
                 log({"step": step, "api_error": type(exc).__name__})
                 return "api_error", step, tokens
             failures += 1
@@ -552,6 +627,8 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
             return "done", step, tokens
         messages += [{"role": "assistant", "content": reply},
                      {"role": "user", "content": f"exit {code}\n{clip(out)}"}]
+        if code and task.get("language") == "go" and go_diagnostics(out):
+            messages[-1]["content"] = f"exit {code}\n{go_diagnostics(out)}\n{clip(out, 1500)}"
         if paid and not edited:
             messages[-1]["content"] += "\nNo source edit detected. Implement your best supported fix now."
         # keep the context small: shorten old outputs
