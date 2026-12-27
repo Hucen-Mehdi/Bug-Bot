@@ -364,8 +364,8 @@ def output_allowance(cap_nano, spent_nano, prompt_tokens, input_rate, output_rat
 
 
 def deepseek_rates(now):
-    # Reserve peak rates if the next 160-second request could touch a peak window.
-    for instant in (now, now + 180):
+    # Reserve peak rates if the next 240-second request could touch a peak window.
+    for instant in (now, now + 240):
         utc = time.gmtime(instant)
         if utc.tm_wday < 5 and utc.tm_hour in (1, 2, 3, 6, 7, 8, 9):
             return 1320, 44, 3960
@@ -425,13 +425,17 @@ class DeepSeekBudget:
         prompt = self.prompt_tokens if same else 0
         prompt += len(json.dumps(suffix, ensure_ascii=False).encode()) + 32 * len(suffix) + 512
         cap = min(self.cap, ceiling or self.cap)
+        # Bound the liability of a lost reply before sending it. Keep the
+        # full worst-case hold on timeout, even when subsequent calls succeed.
+        available = max(0, cap - self.spent)
+        window = 6000 if ceiling is not None else max(4096, 12000 * available // self.cap)
         if not self.timeouts and ceiling is None:
-            # Hold back a second input and a useful completion on the first timeout.
-            reserve = min((cap - self.spent) // 2, uncached * (prompt + 512) + output * 6000)
-            if cap - self.spent - reserve >= uncached * prompt + output * 900 + 1000000:
-                cap -= reserve
+            retry = uncached * (prompt + 512) + output * 4096 + 1000000
+            if available >= retry + uncached * prompt + output * 2048 + 1000000:
+                cap -= retry
         limit = output_allowance(cap, self.spent, prompt, uncached, output,
-                                 min(384000, 1000000 - prompt), 1, self.log, 1000000)
+                                 min(window, 1000000 - prompt), 512 if self.cap >= 10000000 else 1,
+                                 self.log, 1000000)
         if not limit:
             return None
         payload = dict(model="deepseek-v4-pro", messages=messages, max_tokens=limit,
@@ -441,7 +445,7 @@ class DeepSeekBudget:
             "Authorization": "Bearer " + os.environ["DEEPSEEK_API_KEY"]})
         self.log(dict(event="request", max_tokens=limit, input_bound=prompt))
         try:
-            data = timed_json(req, min(160, left))
+            data = timed_json(req, min(240, left))
         except TimeoutError:
             # A late response cannot execute a command. It may still be billed.
             charge = uncached * prompt + output * limit
@@ -537,11 +541,18 @@ def investigate(budget, box, evidence, left, log):
         history.extend([{"role": "assistant", "content": text},
                         {"role": "user", "content": json.dumps(results)}])
     packet = dict(evidence, excerpts=[])
-    remaining = 36000
+    # Size the actual serialized handoff for a cold prompt, leaving room
+    # for reasoning and a first edit even with a small remaining balance.
+    rate, _, output = deepseek_rates(time.time())
+    room = budget.cap - budget.spent - 1000000
+    reserve = min(max(0, room // 2), output * 6000)
+    remaining = min(36000, (room - reserve) // rate - 640)
     for item in reversed(evidence["excerpts"]):
-        remaining -= len(json.dumps(item))
-        if remaining >= 0:
-            packet["excerpts"].insert(0, item)
+        packet["excerpts"].insert(0, item)
+        trial = [{"role": "system", "content": FIX},
+                 {"role": "user", "content": json.dumps(packet)}]
+        if len(json.dumps(trial, ensure_ascii=False).encode()) > remaining:
+            packet["excerpts"].pop(0)
     log(dict(event="fixer_handoff", turns=turns, spent_nano=budget.spent,
              remaining_nano=budget.cap-budget.spent, evidence=packet))
     return turns, used, [{"role": "system", "content": FIX},

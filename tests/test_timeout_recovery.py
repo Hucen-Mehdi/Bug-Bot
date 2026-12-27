@@ -69,3 +69,37 @@ def test_failure_evidence_handoff():
         _, _, messages = sl.investigate(sl.DeepSeekBudget(.20, print), "box",
             {"excerpts": [], "prior_attempt": data}, lambda:100, lambda e:None)
     assert json.loads(messages[1]["content"])["prior_attempt"] == data
+
+def test_large_fixer_timeout_preserves_next_edit(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fake")
+    events = []
+    b = sl.DeepSeekBudget(.20, events.append)
+    b.spent = 34050412
+    messages = [{"role": "user", "content": "x" * 17170}]
+    with patch.object(sl, "deepseek_rates", return_value=(660, 22, 1980)), \
+         patch.object(sl, "timed_json", side_effect=TimeoutError()) as api:
+        with pytest.raises(TimeoutError):
+            b.request(messages, 500)
+        assert api.call_args.args[1] == 240
+        assert b.held == events[0]["input_bound"] * 660 + events[0]["max_tokens"] * 1980
+        assert b.held < 40000000
+        with pytest.raises(TimeoutError):
+            b.request(messages, 30)
+        assert api.call_args.args[1] == 30
+        assert events[2]["max_tokens"] >= 4096
+        assert b.spent <= b.cap
+
+
+def test_small_cap_handoff_keeps_affordable_evidence(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fake")
+    events = []
+    b = sl.DeepSeekBudget(.035, events.append)
+    b.spent = 3950628
+    evidence = {"excerpts": [{"result": "x" * 22000}, {"result": "recent"}]}
+    with patch.object(sl, "deepseek_rates", return_value=(1320, 44, 3960)):
+        _, _, messages = sl.investigate(b, "box", evidence, lambda: 0, events.append)
+        assert json.loads(messages[1]["content"])["excerpts"] == [{"result":"recent"}]
+        with patch.object(sl, "timed_json", side_effect=TimeoutError()):
+            with pytest.raises(TimeoutError):
+                b.request(messages, 40)
+        assert events[1]["max_tokens"] >= 2048 and b.spent <= b.cap
