@@ -50,7 +50,8 @@ def test_bounded_recovery(twice, monkeypatch):
 
 def test_no_room_after_timeout(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "fake")
-    b = sl.DeepSeekBudget(.002, lambda e:None)
+    b = sl.DeepSeekBudget(.011, lambda e:None)
+    monkeypatch.setattr(sl, "deepseek_rates", lambda _: (1320, 44, 3960))
     with patch.object(sl.urllib.request, "urlopen", side_effect=TimeoutError()) as api:
         with pytest.raises(TimeoutError):
             b.request([], 10)

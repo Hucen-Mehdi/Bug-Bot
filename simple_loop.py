@@ -3,6 +3,7 @@ Usage: python simple_loop.py benchmarks/tasks/<id>.json [--model ID]
 Set DEEPSEEK_API_KEY for deepseek-v4-pro, otherwise NVIDIA_API_KEY. Python standard library only.
 """
 import io
+import math
 import tarfile
 import argparse, difflib, json, os, re, shutil, subprocess, tempfile, time, urllib.request, uuid
 from collections import Counter
@@ -389,11 +390,87 @@ def timed_json(request, timeout):
     return future.result(timeout=timeout)
 
 
+def failure_summary(names):
+    """Summarize only the prompt. Verification retains the complete case list."""
+    if len(names) <= 24 and len(json.dumps(names)) <= 4000:
+        return names
+    groups = {}
+    for name in names:
+        parent = name.split("/", 1)[0].split("[", 1)[0]
+        groups.setdefault(parent, []).append(name)
+    samples = []
+    for parent, cases in sorted(groups.items(), key=lambda pair: -len(pair[1]))[:20]:
+        examples = [case for case in cases if case != parent]
+        samples.append({"test": parent, "count": len(cases),
+                        "examples": list(dict.fromkeys(examples[:2] + examples[-1:]))})
+    return {"total": len(names), "groups": len(groups), "sample": samples}
+
+
 def go_diagnostics(output):
-    """Keep failure locations even when verbose output is clipped."""
-    lines = [line for line in output.splitlines()
-             if re.search(r"--- FAIL: |\.go:\d+:|^panic:", line)]
-    return clip("\n".join(lines), 4500)
+    """Keep representative assertion details, including expected and actual values."""
+    lines = output.splitlines()
+    sites, failures = {}, []
+    for i, line in enumerate(lines):
+        match = re.match(r"\s*(?:--- FAIL: )(\S+)", line)
+        if match:
+            failures.append(match[1])
+        elif re.match(r"^\s*(?:\S+\.go:\d+:|panic:)", line):
+            key = line.strip().split(": ", 1)[0].rstrip(":")
+            if key not in sites and len(sites) < 16:
+                block = [line.strip()]
+                for detail in lines[i+1:i+9]:
+                    if not detail.startswith((" ", "\t")) or "--- " in detail:
+                        break
+                    block.append(detail.strip())
+                sites[key] = clip("\n".join(block), 420)
+    if failures:
+        sites["cases"] = json.dumps(failure_summary(failures))
+    return clip("\n".join(sites.values()), 4500)
+
+
+def allocate_cap(available, tasks_left, hard_cap=0.20, *, prior=()):
+    """Recompute from uncommitted dollars before each sequential run."""
+    if tasks_left < 1 or not 0 <= available < float("inf") or not hard_cap > 0:
+        raise ValueError("Invalid remaining budget or task count")
+    # Leave an equal share for later tasks. Unused money rolls forward.
+    remaining = int(available * 1e9)
+    for record in prior:
+        spent = record.get("estimated_cost_usd", record.get("usd"))
+        held = record.get("held_usd", record.get("reserved", 0))
+        if spent is None or not (0 <= spent <= .20 and 0 <= held <= .20):
+            raise ValueError("Missing or invalid prior charges")
+        # An unpriced provider failure cannot be assumed free.
+        if (record.get("stop") == "api_error" or record.get("provider_errors")) and not held:
+            raise ValueError("Unresolved provider charge; supply a reconciled balance")
+        remaining -= math.ceil(spent * 1e9) + math.ceil(held * 1e9)
+    return min(.20, hard_cap, max(0, remaining) // tasks_left / 1e9)
+
+
+def compact_fixer(messages, size):
+    """Keep instructions, failure evidence, latest test feedback and recent commands."""
+    if len(messages) < 2:
+        return messages
+    result = [m.copy() for m in messages[:2]]
+    try:
+        packet = json.loads(result[1]["content"])
+    except ValueError:
+        packet = None
+    if isinstance(packet, dict) and "excerpts" in packet:
+        packet["excerpts"] = packet["excerpts"][-1:] if size >= 2000 else []
+        if packet["excerpts"]:
+            item = packet["excerpts"][0]
+            item["result"] = clip(item.get("result", ""), size // 2)
+        packet["traceback"] = clip(packet.get("traceback", ""), size)
+        packet["findings"] = clip(packet.get("findings", ""), size)
+        result[1]["content"] = json.dumps(packet)
+    recent = messages[2:]
+    last_error = next((i for i in reversed(range(len(recent))) if
+                       re.match(r"exit [1-9]|exit 0\n.*--- FAIL:", recent[i]["content"], re.S)), -1)
+    for i, m in enumerate(recent):
+        if i >= len(recent)-3 or i in (last_error, last_error-1) or m["content"] == REMINDER:
+            result.append(dict(m, content=clip(m["content"], size if i == last_error or
+                                               i >= len(recent)-2 else 500)))
+    return result
 
 
 def regression_feedback(task, diff, output):
@@ -417,24 +494,46 @@ class DeepSeekBudget:
         self.timeouts = 0
         self.held = 0
 
-    def request(self, messages, left, *, ceiling=None):
-        uncached, cached, output = deepseek_rates(time.time())
+    def input_bound(self, messages):
         # Only reuse a measured prefix if no older output was shortened.
         same = messages[:len(self.prefix)] == self.prefix
         suffix = messages[len(self.prefix):] if same else messages
         prompt = self.prompt_tokens if same else 0
         prompt += len(json.dumps(suffix, ensure_ascii=False).encode()) + 32 * len(suffix) + 512
-        cap = min(self.cap, ceiling or self.cap)
-        # Bound the liability of a lost reply before sending it. Keep the
-        # full worst-case hold on timeout, even when subsequent calls succeed.
+        return prompt
+
+    def request(self, messages, left, *, ceiling=None):
+        uncached, cached, output = deepseek_rates(time.time())
+        cap = self.cap if ceiling is None else min(self.cap, ceiling)
         available = max(0, cap - self.spent)
-        window = 6000 if ceiling is not None else max(4096, 12000 * available // self.cap)
+        if not available:
+            return None
+        prompt = self.input_bound(messages)
+        minimum = 2048 if ceiling is None else 1024
+        # Shorten only when history is large or a useful reply is at risk.
+        # A rewritten prompt must pay the cold-input bound again.
+        if ceiling is None and (prompt > 16000 or
+                                prompt * uncached + 6000 * output + 1000000 > available):
+            original = messages
+            before = prompt
+            for size in (2400, 1200, 600):
+                candidate = compact_fixer(original, size)
+                bound = self.input_bound(candidate)
+                if bound < prompt:
+                    messages, prompt = candidate, bound
+                if prompt <= 16000 and prompt * uncached + 6000 * output + 1000000 <= available:
+                    break
+            if prompt < before:
+                self.log(dict(event="context_compacted", before=before, after=prompt))
+        window = 6000 if ceiling is not None else max(6000, 12000 * available // self.cap)
+        # Reserve only surplus beyond a useful reasoning turn. On actual timeout
+        # the full possible charge is still debited before any recovery.
         if not self.timeouts and ceiling is None:
-            retry = uncached * (prompt + 512) + output * 4096 + 1000000
-            if available >= retry + uncached * prompt + output * 2048 + 1000000:
-                cap -= retry
+            surplus = available - prompt * uncached - 6000 * output - 1000000
+            retry = uncached * (prompt + 512) + output * minimum + 1000000
+            cap -= min(max(0, surplus), retry)
         limit = output_allowance(cap, self.spent, prompt, uncached, output,
-                                 min(window, 1000000 - prompt), 512 if self.cap >= 10000000 else 1,
+                                 min(window, 1000000 - prompt), minimum,
                                  self.log, 1000000)
         if not limit:
             return None
@@ -583,7 +682,7 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
                     pass
             if task.get("language") == "go":
                 output = go_diagnostics(output) or output
-            evidence.update(failures=event["actual"], traceback=clip(output, 14000))
+            evidence.update(failures=failure_summary(event["actual"]), traceback=clip(output, 14000))
     if not preflight(task, box, capture):
         return "environment error", 0, 0
     prior = task.get("previous_attempt")
@@ -710,7 +809,7 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
             return "done", step, tokens
         messages += [{"role": "assistant", "content": reply},
                      {"role": "user", "content": f"exit {code}\n{clip(out)}"}]
-        if code and task.get("language") == "go" and go_diagnostics(out):
+        if task.get("language") == "go" and (code or "--- FAIL:" in out) and go_diagnostics(out):
             messages[-1]["content"] = f"exit {code}\n{go_diagnostics(out)}\n{clip(out, 1500)}"
         if paid and not edited:
             messages[-1]["content"] += "\nNo source edit detected. Implement your best supported fix now."
@@ -726,14 +825,26 @@ def main():
     ap.add_argument("task")
     ap.add_argument("--model", default="z-ai/glm-5.3-flash")
     ap.add_argument("--price", type=float, default=1.0, help="shadow USD per 1M tokens")
+    ap.add_argument("--available-usd", type=float, help="Starting allocation before any --prior-result deductions")
+    ap.add_argument("--prior-result", type=Path, action="append", default=[],
+                    help="Completed run in this allocation. Deduct reported cost and timeout holds.")
+    ap.add_argument("--tasks-left", type=int, default=1, help="Including this task")
     ap.add_argument("--baseline", type=Path, help="Recorded result JSON for this task")
     args = ap.parse_args()
+    run_cap = MAX_USD
+    if args.available_usd is not None:
+        prior = [json.loads(path.read_text(encoding="utf-8")) for path in args.prior_result]
+        run_cap = allocate_cap(args.available_usd, args.tasks_left, MAX_USD, prior=prior)
+    elif args.tasks_left != 1 or args.prior_result:
+        ap.error("Batch accounting requires --available-usd")
     task = json.loads(Path(args.task).read_text(encoding="utf-8"))
     run = Path("runs") / f"{task['id']}-{int(time.time())}"
     run.mkdir(parents=True)
 
-    paid_usage = {}
+    paid_usage = {"cap_usd": min(run_cap, .20), "estimated_cost_usd": 0.0} if args.model == "deepseek-v4-pro" else {}
     def log(entry):
+        if entry.get("event") == "timeout_reserve":
+            paid_usage["held_usd"] = paid_usage.get("held_usd", 0) + entry["held_nano"] / 1e9
         if entry.get("event") == "usage":
             paid_usage["estimated_cost_usd"] = entry["spent_nano"] / 1e9
         with open(run / "steps.jsonl", "a", encoding="utf-8") as f:
@@ -776,7 +887,7 @@ def main():
                             image, "sh", "-c", check_command(task)], 130)
             task["baseline"] = named_failures(task, code, out)
             log({"event": "baseline", "exit": code, "output": out})
-        reason, steps, tokens = agent(args.model, task, tag + "-box", log, args.price)
+        reason, steps, tokens = agent(args.model, task, tag + "-box", log, args.price, cost_cap=run_cap)
         if strict:
             new = container_tree(tag + "-box")
             try:
