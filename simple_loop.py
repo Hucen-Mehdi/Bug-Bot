@@ -2,10 +2,12 @@
 Usage: python simple_loop.py benchmarks/tasks/<id>.json [--model ID]
 Set DEEPSEEK_API_KEY for deepseek-v4-pro, otherwise NVIDIA_API_KEY. Python standard library only.
 """
+import io
+import tarfile
 import argparse, difflib, json, os, re, shutil, subprocess, tempfile, time, urllib.request, uuid
 from collections import Counter
 from email.utils import parsedate_to_datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError
 
 URL = "https://integrate.api.nvidia.com/v1/chat/completions"
@@ -79,6 +81,37 @@ def read_tree(root):
             if p.is_file() and not p.is_symlink()
             and not SKIP.intersection(p.relative_to(root).parts)
             and ".egg-info" not in p.as_posix()}
+
+
+def container_tree(box):
+    """Snapshot the actual prepared workspace without extracting untrusted paths."""
+    raw = subprocess.check_output(
+        ["docker", "exec", box, "tar", "--exclude=node_modules", "--exclude=.git",
+         "-cf", "-", "."], timeout=45)
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+        for member in archive:
+            if not member.isfile():
+                continue
+            path = PurePosixPath(member.name)
+            if path.is_absolute() or ".." in path.parts or path.as_posix() in files:
+                raise ValueError("Unexpected workspace path")
+            files[path.as_posix()] = archive.extractfile(member).read()
+    return files
+
+
+def source_changes(task, original, before, after):
+    """Compare like-for-like runtime trees, then restrict edits to original source."""
+    paths = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+    extensions = {"go": (".go",), "javascript": (".js", ".cjs", ".mjs", ".ts")}
+    for name in paths:
+        parts = PurePosixPath(name).parts
+        if (name not in original or name not in after or original[name] != before.get(name)
+                or name in task["test_files"] or {"test", "tests", "__tests__"}.intersection(parts)
+                or name.endswith(("_test.go", ".test.js", ".spec.js", ".test.ts", ".spec.ts"))
+                or not name.endswith(extensions[task["language"]])):
+            raise ValueError("Protected or unsupported workspace change")
+    return paths
 
 
 def rate_limit_delay(error, fallback):
@@ -570,7 +603,11 @@ def main():
         must(["docker", "run", "-d", "--name", tag + "-box", "--network", "none",
               "--memory", "4g", "--pids-limit", "512", "--cap-drop", "ALL",
               "--security-opt", "no-new-privileges", *runtime, image, "sleep", "3600"])
-        must(["docker", "cp", f"{tag}-box:/workspace", str(tmp / "before")])
+        strict = task.get("language") in ("go", "javascript")
+        if strict:
+            old = container_tree(tag + "-box")
+        else:
+            must(["docker", "cp", f"{tag}-box:/workspace", str(tmp / "before")])
         if args.baseline:
             record = json.loads(args.baseline.read_text(encoding="utf-8"))
             task["baseline"] = record.get("baseline") if record.get("task") == task["id"] else []
@@ -580,11 +617,21 @@ def main():
             task["baseline"] = named_failures(task, code, out)
             log({"event": "baseline", "exit": code, "output": out})
         reason, steps, tokens = agent(args.model, task, tag + "-box", log, args.price)
-        must(["docker", "cp", f"{tag}-box:/workspace", str(tmp / "after")])
-
-        old, new = read_tree(tmp / "before"), read_tree(tmp / "after")
-        changed = [p for p, data in new.items()
-                   if old.get(p) != data and p not in task["test_files"]]
+        if strict:
+            new = container_tree(tag + "-box")
+            try:
+                changed = source_changes(task, read_tree(work), old, new)
+            except ValueError:
+                changed, reason = [], "protected or unsupported change"
+            for name in changed:
+                target = tmp / "after" / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(new[name])
+        else:
+            must(["docker", "cp", f"{tag}-box:/workspace", str(tmp / "after")])
+            old, new = read_tree(tmp / "before"), read_tree(tmp / "after")
+            changed = [p for p, data in new.items()
+                       if old.get(p) != data and p not in task["test_files"]]
         patch = ""
         for p in changed:
             patch += "".join(difflib.unified_diff(

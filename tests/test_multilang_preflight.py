@@ -98,3 +98,22 @@ def test_javascript_done_does_not_accept_missing_case():
     with patch.object(loop, "sh", side_effect=results), patch.object(loop, "source_state", return_value="hash"), \
          patch.object(loop, "chat", return_value=("DONE", 1)):
         assert loop.agent("fake", task, "box", lambda e: None, 1) == ("done", 2, 2)
+
+
+def test_runtime_lockfile_and_real_edit():
+    original = {"lib/a.js": b"old"}
+    before = {**original, "package-lock.json": b"generated"}
+    task = dict(MOCHA, test_files=["test/a.js"])
+    assert loop.source_changes(task, original, before, before) == []
+    assert loop.source_changes(task, original, before, {**before, "lib/a.js": b"new"}) == ["lib/a.js"]
+    for after in [original, {**before, "package-lock.json": b"edited"},
+                  {**before, "test/a.js": b"new"}, {**before, "generated.js": b"extra"}]:
+        with pytest.raises(ValueError):
+            loop.source_changes(task, original, before, after)
+
+
+def test_reject_changes_to_tracked_lockfile_and_go_tests():
+    for task, name in [(MOCHA, "package-lock.json"), (GO, "source_test.go")]:
+        old = {name: b"old"}
+        with pytest.raises(ValueError):
+            loop.source_changes(dict(task, test_files=[]), old, old, {name: b"new"})
