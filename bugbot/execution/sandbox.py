@@ -90,7 +90,7 @@ def run_in_sandbox(
         result = subprocess.run(
             docker_command,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf8", errors="replace",
             timeout=timeout,
             check=False,
         )
@@ -139,6 +139,7 @@ def prepare_image(base_image: str, prepare_command: str, tag: str, *,
         try:
             run = subprocess.run(
                 ["docker", "run", "--name", name, "--cap-drop", "ALL",
+                 *(["--network", "none", "--pull=never"] if os.getenv("BUGBOT_OFFLINE_SETUP") == "1" else []),
                  "--security-opt", "no-new-privileges", "--memory", "2g",
                  "--cpus", "2", "--pids-limit", "256", *mount,
                  base_image, "sh", "-c", prepare_command],

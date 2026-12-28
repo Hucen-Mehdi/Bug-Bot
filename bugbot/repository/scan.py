@@ -67,7 +67,7 @@ def _plan(repo: Path, language: str) -> tuple[str | None, list[str]]:
 def _test_failures(language: str, result: TestResult) -> tuple[str, tuple[str, ...]]:
     if result.timed_out:
         return "test_timeout", ()
-    output = (result.stdout + "\n" + result.stderr)[-64000:]
+    output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", (result.stdout + "\n" + result.stderr)[-64000:])
     if language == "go" and any(line.startswith("{") for line in result.stdout.splitlines()):
         events = _go_events(result.stdout)
         failed = _go_cases(events, "fail")

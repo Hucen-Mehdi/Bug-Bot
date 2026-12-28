@@ -199,6 +199,8 @@ def extra_test_dependencies(repo, task):
 
 def check_command(task):
     cmd = task["test"]
+    if task.get("suite_report"):
+        return cmd
     if uses_unittest(task):
         if "-v" in cmd.split() or "--verbose" in cmd.split():
             return cmd
@@ -350,6 +352,8 @@ def javascript_cases(task, code, out):
 
 
 def named_failures(task, code, out):
+    if task.get("suite_report"):
+        return task["suite_report"](code, out)[0]
     if uses_unittest(task):
         return unittest_cases(code, out)[0]
     if task.get("language") == "javascript":
@@ -362,6 +366,8 @@ def named_failures(task, code, out):
 
 
 def named_passes(task, code, out):
+    if task.get("suite_report"):
+        return task["suite_report"](code, out)[1]
     if uses_unittest(task):
         return unittest_cases(code, out)[1]
     if task.get("language") == "javascript":
@@ -374,7 +380,7 @@ def named_passes(task, code, out):
 def verified(task, code, out):
     if code != 0:
         return False
-    if task.get("language") not in ("go", "javascript") and not uses_unittest(task):
+    if not task.get("suite_report") and task.get("language") not in ("go", "javascript") and not uses_unittest(task):
         return True
     expected = Counter(task.get("baseline", []))
     required = expected + Counter(task.get("passing", []))
@@ -410,7 +416,7 @@ def preflight(task, box, log):
               "timeout" if code == 124 else "dependency" if re.search(
                   r"Cannot find module|ModuleNotFoundError|no required module provides", out) else
               "baseline_mismatch" if actual else "unrecognized_report")
-    if ok and (task.get("language") in ("go", "javascript") or uses_unittest(task)):
+    if ok and (task.get("suite_report") or task.get("language") in ("go", "javascript") or uses_unittest(task)):
         task["passing"] = named_passes(task, code, out)
     log({"event": "preflight", "expected": expected, "actual": actual,
          "exit": code, "output": out, "reason": reason, "status": "matched" if ok else "environment error"})
@@ -570,7 +576,8 @@ def validate_reply(data):
 
 class DeepSeekBudget:
     """Per-run nanodollar ledger. Reasoning is part of completion_tokens."""
-    def __init__(self, cap, log):
+    def __init__(self, cap, log, transport=None):
+        self.transport = transport
         self.cap = int(min(cap, 0.20) * 1e9)
         self.spent = 0
         self.prefix = []
@@ -631,7 +638,9 @@ class DeepSeekBudget:
                        thinking={"type": "enabled"}, reasoning_effort="high", stream=False)
         self.log(dict(event="request", max_tokens=limit, input_bound=prompt))
         try:
-            if os.environ.get("BUGBOT_DEEPSEEK_TRANSPORT") == "openmo-stream":
+            if self.transport:
+                data = self.transport(payload, min(240, left))
+            elif os.environ.get("BUGBOT_DEEPSEEK_TRANSPORT") == "openmo-stream":
                 from openmo_stream import send
                 data = send(payload, min(240, left))
             else:
@@ -820,8 +829,9 @@ def restore_source(box, best, current):
         raise ValueError("Rollback failed verification")
 
 
-def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
+def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None, transport=None, max_seconds=None):
     """Run the loop inside container `box`. Returns (stop_reason, steps, tokens)."""
+    seconds_limit = MAX_SECONDS if max_seconds is None else min(MAX_SECONDS, max_seconds)
     evidence = dict(test=task["test"], excerpts=[])
     def capture(event):
         log(event)
@@ -847,7 +857,7 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
     paid = None
     if model == "deepseek-v4-pro":
         cost_cap = min(cost_cap, 0.20)
-        paid = DeepSeekBudget(cost_cap, log)
+        paid = DeepSeekBudget(cost_cap, log, transport)
         cost_used = lambda: paid.spent / 1e9
     recovered = False
     start, tokens, failures = time.time(), 0, 0
@@ -857,7 +867,7 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
     if paid:
         try:
             step, tokens, messages = investigate(
-                paid, box, evidence, lambda: MAX_SECONDS - (time.time() - start), log)
+                paid, box, evidence, lambda: seconds_limit - (time.time() - start), log)
             messages[0]["content"] = editor_prompt(messages[0]["content"], task.get("language"))
             if "prior_attempt" in evidence:
                 messages[0]["content"] += (
@@ -874,7 +884,7 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
     limit = MAX_STEPS
     while step < limit:
         step += 1
-        left = MAX_SECONDS - (time.time() - start)
+        left = seconds_limit - (time.time() - start)
         if left <= 0:
             return "time", step, tokens
         # Tiered providers supply their own cumulative spend and per-request guard.
@@ -915,7 +925,7 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
             if isinstance(exc, HTTPError) and exc.code == 429:
                 delay = rate_limit_delay(exc, backoff)
                 exc.close()
-                remaining = max(0, MAX_SECONDS - (time.time() - start))
+                remaining = max(0, seconds_limit - (time.time() - start))
                 wait = min(delay, remaining)
                 before = time.monotonic()
                 time.sleep(wait)
@@ -923,12 +933,12 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
                      "wait_seconds": time.monotonic() - before, "requested_wait": delay})
                 if wait >= remaining:
                     return "time", step, tokens
-                backoff = min(backoff * 2, MAX_SECONDS)
+                backoff = min(backoff * 2, seconds_limit)
                 step -= 1  # a rejected request did not produce a model turn
                 continue
             if paid:
                 if isinstance(exc, TimeoutError) and paid.timeouts == 1 and (
-                        MAX_SECONDS - (time.time() - start) > 20 and step < limit):
+                        seconds_limit - (time.time() - start) > 20 and step < limit):
                     log({"step": step, "api_error": type(exc).__name__, "event": "timeout_recovery"})
                     messages.append({"role": "user", "content":
                         "The previous request timed out or was unreadable. No command was applied. Use the current "
@@ -1006,7 +1016,7 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
                 + json.dumps(failure_summary(sorted(progress.remaining))) + "\n"
                 + (go_diagnostics(report) or clip(report, 1800)))
         if paid and step == limit == MAX_STEPS:
-            extra = progress.extension(step, MAX_SECONDS - (time.time() - start), paid)
+            extra = progress.extension(step, seconds_limit - (time.time() - start), paid)
             if extra:
                 limit += extra
                 log(dict(event="step_extension", extra=extra))

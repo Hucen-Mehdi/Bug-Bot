@@ -41,6 +41,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--publish-pr", action="store_true", help="after a verified fix, commit it to a new branch and open a pull request (requires the gh CLI)")
     run.add_argument("--pr-base", default="main", help="base branch for the pull request (default: main)")
 
+    auto = sub.add_parser("auto", help="Reproduce and repair from a GitHub URL using OpenMo")
+    auto.add_argument("repo_url")
+
     repair = sub.add_parser("repair", help="find and repair a reproduced bug from a repository URL")
     repair.add_argument("repo_url", help="Public HTTPS GitHub repository")
 
@@ -101,6 +104,11 @@ def main(argv=None) -> int:
         parser.print_help()
         return 2
     try:
+        if args.command == "auto":
+            from bugbot.core.auto import auto_repair
+            report = auto_repair(args.repo_url)
+            print(json.dumps(report, indent=2))
+            return 0 if report["status"] in {"verified", "no_reproduced_failure"} else 1
         if args.command == "repair":
             from bugbot.core.repo_repair import repair_repository
 

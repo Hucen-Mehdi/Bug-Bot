@@ -1,5 +1,33 @@
 # Bug-Bot
 
+## Repair from a repository URL
+
+```sh
+python -m bugbot auto https://github.com/owner/repository
+```
+
+Start Docker and supply `OPENMO_API_KEY` through the environment or a local
+`.env` file. Running this command on a reproduced failure uses OpenMo
+DeepSeek V4 Pro with high reasoning. The estimated budget is limited to
+$0.20 per run, or a lower `BUGBOT_MAX_COST_USD` setting. The estimate uses
+the loop's conservative DeepSeek rate table. No model is called if no
+failure reproduces. Only run projects you are authorized to send to the
+model provider. Repository excerpts and test output can leave the machine.
+
+The command checks supported root manifests and runs pytest, Node's built-in
+test runner or Go tests. The first suite with repeatable failures goes to
+the repair loop. A new isolated container checks the candidate with the
+original test command. A verified result includes a Git-checked `fix.diff`.
+Look under `.bugbot/runs` or `BUGBOT_WORKSPACE_ROOT/runs` for the JSON report,
+events and verification output. Keep run directories private.
+
+Cloning and dependency installation normally need network access. Set
+`BUGBOT_OFFLINE_SETUP=1` to restrict setup to cached images and dependencies.
+Tests and repair commands run without networking. The command does not
+mine issues, publish pull requests, or modify the upstream repository.
+Custom test runners and nested packages may need separate support.
+
+
 Bug-Bot is an automated bug-fixing agent. Given a Git repository, a bug
 description and a test command that reproduces the bug, it:
 
