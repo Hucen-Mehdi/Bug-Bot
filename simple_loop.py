@@ -127,12 +127,43 @@ def rate_limit_delay(error, fallback):
         return fallback
 
 
+def plain_report(output):
+    return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+
+
+def unittest_cases(code, output):
+    output = plain_report(output)
+    total = re.search(r"^Ran (\d+) tests? in ", output, re.M)
+    if not total or not int(total[1]) or code not in (0, 1):
+        return [], []
+    if re.search(r"^ERROR: |^FAIL: .*_FailedTest", output, re.M):
+        return [], []
+    red = re.findall(r"^FAIL: (.+)$", output, re.M)
+    green = re.findall(r"^(.+?) \.\.\. ok$", output, re.M)
+    if len(red) + len(green) != int(total[1]):
+        return [], []
+    end = f"FAILED (failures={len(red)})" if red else "OK"
+    if not output.rstrip().endswith(end) or bool(code) != bool(red):
+        return [], []
+    return sorted(red), sorted(green)
+
+
+def uses_unittest(task):
+    return bool(re.search(r"(?:^|\s)-m\s+unittest(?:\s|$)", task.get("test", "")))
+
+
+def progress_line(step, code, command):
+    # Console encoding must never abort a run. The JSONL retains the full reply.
+    preview = command.partition("\n")[0][:80].encode("ascii", "backslashreplace").decode()
+    print(f"  step {step}: exit {code}: {preview}", flush=True)
+
+
 def failure_names(code, output):
     """Fail closed on collection errors, skipped reproduction or truncated IDs."""
     from bugbot.repository.pytest_imports import import_setup_error
-    if code != 1 or import_setup_error(output):
+    if code != 1 or import_setup_error(plain_report(output)):
         return []
-    lines = output.splitlines()
+    lines = plain_report(output).splitlines()
     ids = [m[1] for line in lines if (m := re.fullmatch(
         r"(.+?\.py::.+) FAILED(?:\s+\[\s*\d+%\])?\s*", line))]
     # pytest reports each failing subtest separately under its parent node ID.
@@ -168,12 +199,20 @@ def extra_test_dependencies(repo, task):
 
 def check_command(task):
     cmd = task["test"]
+    if uses_unittest(task):
+        if "-v" in cmd.split() or "--verbose" in cmd.split():
+            return cmd
+        return re.sub(r"(-m\s+unittest)\b", r"\1 -v", cmd, count=1)
     if task.get("language") == "javascript":
+        if cmd.startswith("npx ava ") and "--tap" not in cmd.split():
+            return cmd + " --tap"
         if cmd.startswith("npx mocha "):
             return cmd + " --reporter json"
         if re.fullmatch(r"node [\w./-]+\.js", cmd):
+            # Only preload QUnit when the script actually imports its reporter.
+            plain_node = f"if ! grep -q 'qunit-extras' -- {cmd[5:]}; then exec {cmd}; fi; "
             # Subscribe to QUnit events without changing tests or their argv.
-            return r"""node -e 'require("qunit-extras").testDone(t=>console.log("\nQUNIT "+JSON.stringify([t.module,t.name,t.failed])));require(process.argv[1])' "$PWD/""" + cmd[5:] + '"'
+            return plain_node + r"""node -e 'require("qunit-extras").testDone(t=>console.log("\nQUNIT "+JSON.stringify([t.module,t.name,t.failed])));require(process.argv[1])' "$PWD/""" + cmd[5:] + '"'
         if cmd.startswith("npx jest "):
             return cmd + " --runInBand --json"
         return cmd
@@ -184,7 +223,27 @@ def javascript_cases(task, code, out):
     """Return failing and passing IDs only for complete, unambiguous test reports."""
     if code not in range(0, 126):
         return [], []
-    if task["test"].startswith("npx mocha "):
+    out = plain_report(out)
+    if (task["test"].startswith("npx ava ") or
+            (re.fullmatch(r"node [\w./-]+\.js", task["test"]) and out.startswith("TAP version "))):
+        # Flat TAP reporters can omit the dash. Ordinals disambiguate repeated assertions.
+        plans = re.findall(r"^1\.\.(\d+)$", out, re.M)
+        if len(plans) != 1 or not out.startswith("TAP version ") or re.search(
+                r"(?m)^(?:Bail out!|# Subtest:)|^ +(?:not )?ok \d+", out):
+            return [], []
+        failed, passed = [], []
+        for match in re.finditer(r"^(not )?ok (\d+) (?:- )?(.+)$", out, re.M):
+            if int(match[2]) != len(failed) + len(passed) + 1 or re.search(
+                    r" # (SKIP|TODO)\b", match[3], re.I):
+                return [], []
+            (failed if match[1] else passed).append(f"{match[2]} - {match[3]}")
+        for field, count in (("tests", len(failed) + len(passed)), ("pass", len(passed)),
+                             ("fail", len(failed))):
+            if any(int(n) != count for n in re.findall(rf"^# {field}\s+(\d+)\s*$", out, re.M)):
+                return [], []
+        if len(failed) + len(passed) != int(plans[0]):
+            return [], []
+    elif task["test"].startswith("npx mocha "):
         try:
             report = json.loads(out)
             failed = [item["fullTitle"] for item in report["failures"]]
@@ -291,6 +350,8 @@ def javascript_cases(task, code, out):
 
 
 def named_failures(task, code, out):
+    if uses_unittest(task):
+        return unittest_cases(code, out)[0]
     if task.get("language") == "javascript":
         return javascript_cases(task, code, out)[0]
     if task.get("language") != "go":
@@ -301,6 +362,8 @@ def named_failures(task, code, out):
 
 
 def named_passes(task, code, out):
+    if uses_unittest(task):
+        return unittest_cases(code, out)[1]
     if task.get("language") == "javascript":
         return javascript_cases(task, code, out)[1]
     if task.get("language") == "go":
@@ -311,7 +374,7 @@ def named_passes(task, code, out):
 def verified(task, code, out):
     if code != 0:
         return False
-    if task.get("language") not in ("go", "javascript"):
+    if task.get("language") not in ("go", "javascript") and not uses_unittest(task):
         return True
     expected = Counter(task.get("baseline", []))
     required = expected + Counter(task.get("passing", []))
@@ -343,10 +406,14 @@ def preflight(task, box, log):
                     check_command(task)], 130)
     actual = named_failures(task, code, out)
     ok = bool(expected) and expected == actual
-    if ok and task.get("language") in ("go", "javascript"):
+    reason = ("matched" if ok else "not_reproduced" if code == 0 else
+              "timeout" if code == 124 else "dependency" if re.search(
+                  r"Cannot find module|ModuleNotFoundError|no required module provides", out) else
+              "baseline_mismatch" if actual else "unrecognized_report")
+    if ok and (task.get("language") in ("go", "javascript") or uses_unittest(task)):
         task["passing"] = named_passes(task, code, out)
     log({"event": "preflight", "expected": expected, "actual": actual,
-         "exit": code, "output": out, "status": "matched" if ok else "environment error"})
+         "exit": code, "output": out, "reason": reason, "status": "matched" if ok else "environment error"})
     return ok
 
 
@@ -511,6 +578,7 @@ class DeepSeekBudget:
         self.log = log
         self.timeouts = 0
         self.held = 0
+        self.truncated = 0
 
     def input_bound(self, messages):
         # Only reuse a measured prefix if no older output was shortened.
@@ -530,7 +598,7 @@ class DeepSeekBudget:
         minimum = 2048 if ceiling is None else 1024
         # Shorten only when history is large or a useful reply is at risk.
         # A rewritten prompt must pay the cold-input bound again.
-        if ceiling is None and (prompt > 16000 or
+        if ceiling is None and (self.truncated or prompt > 16000 or
                                 prompt * uncached + 6000 * output + 1000000 > available):
             original = messages
             before = prompt
@@ -544,9 +612,13 @@ class DeepSeekBudget:
             if prompt < before:
                 self.log(dict(event="context_compacted", before=before, after=prompt))
         window = 6000 if ceiling is not None else max(6000, 12000 * available // self.cap)
+        # Reallocate surplus on the single allowed recovery, within the original cap.
+        recovering = ceiling is None and self.truncated > 0
+        if recovering:
+            window = max(window, min(16000, self.truncated * 5 // 4))
         # Reserve only surplus beyond a useful reasoning turn. On actual timeout
         # the full possible charge is still debited before any recovery.
-        if not self.timeouts and ceiling is None:
+        if not self.timeouts and ceiling is None and not recovering:
             surplus = available - prompt * uncached - 6000 * output - 1000000
             retry = uncached * (prompt + 512) + output * minimum + 1000000
             cap -= min(max(0, surplus), retry)
@@ -586,6 +658,8 @@ class DeepSeekBudget:
         self.prefix = [m.copy() for m in messages]
         choice = data["choices"][0]
         self.log(dict(event="usage", usage=usage, spent_nano=self.spent-self.held, finish=choice["finish_reason"]))
+        self.truncated = (limit if ceiling is None and choice["finish_reason"] == "length"
+                          and usage["completion_tokens"] >= limit else 0)
         text = choice["message"].get("content") or ""
         return text, usage["total_tokens"], choice["finish_reason"] == "length" or not text.strip()
 
@@ -831,7 +905,9 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
                         return "incomplete", step, tokens
                     recovered = True
                     messages.append({"role": "user", "content":
-                        "Your previous reply was incomplete. Send one short command for the next change or test."})
+                        "Output was cut off. Nothing from that reply ran. Use the current workspace. "
+                        "Split the change into small steps. Return only the first complete bash "
+                        "command in a fenced block, without explanation."})
                     continue
             else:
                 reply, used = chat(model, messages, left)
@@ -877,7 +953,7 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
                          {"role": "user", "content": "Send one ```bash block, or DONE."}]
             continue
         if verifying:
-            command = (check_command(task) if task.get("language") in ("go", "javascript")
+            command = (check_command(task) if uses_unittest(task) or task.get("language") in ("go", "javascript")
                        else task["test"])
         else:
             command = found.group(1)
@@ -891,7 +967,7 @@ def agent(model, task, box, log, price, *, cost_cap=MAX_USD, cost_used=None):
             log({"event": "first_source_edit", "step": step})
         log({"step": step, "reply": reply, "exit": code, "output": clip(out),
              "done_check": verifying})
-        print(f"  step {step}: exit {code}: {command.splitlines()[0][:80]}", flush=True)
+        progress_line(step, code, command)
         if verifying and verified(task, code, out):
             return "done", step, tokens
         messages += [{"role": "assistant", "content": reply},
@@ -990,6 +1066,8 @@ def main():
               task["image"], "sh", "-c", setup])
         must(["docker", "cp", f"{work}/.", f"{tag}:/workspace"])
         must(["docker", "start", "-a", tag], 1200)
+        if must(["docker", "inspect", "--format", "{{.State.ExitCode}}", tag]).strip() != "0":
+            raise RuntimeError("Dependency installation failed before model execution")
         image = must(["docker", "commit", tag, tag]).strip()
         runtime = prepared_env(image)
         must(["docker", "run", "-d", "--name", tag + "-box", "--network", "none",

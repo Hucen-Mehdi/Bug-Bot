@@ -48,6 +48,8 @@ def cache_image(task, root, dest):
             if source.is_file() and not source.is_symlink():
                 docker("cp", str(source), f"{tag}:/workspace/{name}")
         docker("start", "-a", tag, timeout=360)
+        if docker("inspect", "--format", "{{.State.ExitCode}}", tag) != "0":
+            raise RuntimeError("Dependency installation failed before image creation")
         image = docker("commit", tag, "bugbot-offline:" + task["id"], timeout=180)
         (dest / "image").write_text(image)
     finally:
