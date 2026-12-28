@@ -4,6 +4,18 @@ import os
 import subprocess
 
 
+class RequestRejected(Exception):
+    """A complete OpenMo HTTP 400 response. Do not retry as a timeout."""
+
+    def __init__(self, raw):
+        self.upstream = False
+        try:
+            self.upstream = json.loads(raw)["error"]["message"] == "Upstream rejected this request"
+        except (ValueError, KeyError, TypeError):
+            pass
+        super().__init__("OpenMo HTTP 400: " + ("upstream rejected request" if self.upstream else "bad request"))
+
+
 class StreamError(TimeoutError):
     """Missing or invalid response with possible billable usage."""
 
@@ -59,6 +71,8 @@ def send(body, timeout):
     except subprocess.TimeoutExpired as exc:
         raise StreamError("Streaming deadline reached") from exc
     raw, _, status = proc.stdout.rpartition(b"\n")
+    if not proc.returncode and status == b"400":
+        raise RequestRejected(raw)
     if proc.returncode or status != b"200":
         raise StreamError(f"HTTP {status[:3]!r}, curl {proc.returncode}, bytes {len(raw)}")
     return decode_stream(raw, payload["model"])

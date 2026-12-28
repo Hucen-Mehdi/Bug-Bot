@@ -82,7 +82,7 @@ def auto_repair(url, *, timeout=1200):
             stats["model_requests"] += 1
         if kind == "usage":
             stats["estimated_usd"] = event["spent_nano"] / 1e9
-        if kind == "timeout_reserve":
+        if kind in ("timeout_reserve", "request_rejected"):
             stats["held_usd"] += event["held_nano"] / 1e9
         with (folder / "events.jsonl").open("a", encoding="utf8") as f:
             f.write(json.dumps(event) + "\n")
