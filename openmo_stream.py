@@ -55,24 +55,56 @@ def decode_stream(raw, model):
         {"message": {"content": "".join(parts)}, "finish_reason": finish}]}
 
 
-def send(body, timeout):
+def redact(raw):
+    """Local evidence excludes credentials even if the server echoes them."""
+    for name, value in os.environ.items():
+        if name.upper().endswith(("_KEY", "_TOKEN", "_PASSWORD", "_SECRET")) and value.strip():
+            raw = raw.replace(value.strip().encode(), b"[REDACTED]")
+    return raw
+
+
+def send(body, timeout, *, trace=None):
+    payload = dict(body, stream=True, stream_options={"include_usage": True})
+    return exchange(payload, timeout, trace=trace)
+
+
+def exchange(payload, timeout, *, trace=None):
+    """Send the exact JSON payload, keeping authentication outside the trace."""
+    wire = json.dumps(payload)
+    if trace is not None:
+        trace("payload.json", redact(wire.encode()))
     key = os.environ["OPENMO_API_KEY"].strip()
     if not key or any(ch in key for ch in '\r\n"\\'):
         raise ValueError("Invalid API key")
-    payload = dict(body, stream=True, stream_options={"include_usage": True})
     config = ('header = "Authorization: Bearer ' + key + '"\n'
               'header = "Content-Type: application/json"\n'
-              'data = ' + json.dumps(json.dumps(payload)) + '\n')
+              'data = ' + json.dumps(wire) + '\n')
     try:
         proc = subprocess.run(
             ["curl", "-q", "-sS", "--max-time", str(timeout), "--config", "-",
              "--write-out", "\n%{http_code}", "https://openmo.dev/v1/chat/completions"],
             input=config.encode(), capture_output=True, timeout=timeout + 2)
     except subprocess.TimeoutExpired as exc:
+        if trace is not None:
+            trace("partial.bin", redact(exc.stdout or b""))
         raise StreamError("Streaming deadline reached") from exc
     raw, _, status = proc.stdout.rpartition(b"\n")
+    if trace is not None:
+        trace("status.txt", status[:3])
+        if proc.returncode or status != b"200":
+            trace("error.bin", redact(raw if status else proc.stdout))
     if not proc.returncode and status == b"400":
         raise RequestRejected(raw)
     if proc.returncode or status != b"200":
         raise StreamError(f"HTTP {status[:3]!r}, curl {proc.returncode}, bytes {len(raw)}")
-    return decode_stream(raw, payload["model"])
+    try:
+        if payload.get("stream"):
+            return decode_stream(raw, payload["model"])
+        response = json.loads(raw)
+        if response.get("model") != payload["model"] or "error" in response:
+            raise StreamError("Unexpected response model or error")
+        return response
+    except (ValueError, AttributeError, StreamError):
+        if trace is not None:
+            trace("error.bin", redact(raw))
+        raise

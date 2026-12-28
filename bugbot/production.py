@@ -181,13 +181,18 @@ def failure(out):
 
 
 class Run:
-    def __init__(self, folder, cap, transport=openmo_stream.send):
+    def __init__(self, folder, cap, transport=None):
         self.folder = folder
         self.start = time.monotonic()
         self.image = IMAGE
         self.tokens = self.calls = 0
         self.info = dict(solved=False, stage="checkout", issue="", passed=0)
-        self.money = loop.DeepSeekBudget(cap, self.log, transport)
+        self.money = loop.DeepSeekBudget(cap, self.log, transport or self.traced_request)
+
+    def traced_request(self, body, timeout):
+        def save_trace(name, raw):
+            (self.folder/f"request-{self.calls}-{name}").write_bytes(raw)
+        return openmo_stream.send(body, timeout, trace=save_trace)
 
     def log(self, event):
         with (self.folder/"events.jsonl").open("a", encoding="utf8") as f:
@@ -386,7 +391,8 @@ def batch(urls):
                 shutil.copytree(repo, clean, ignore=_ignored_entries)
                 run.repair(clean, url.split("github.com/")[1])
         except Exception as e:
-            run.info["error"] = type(e).__name__ + (": "+str(e)[:250] if isinstance(e, BugBotError) else "")
+            detail = openmo_stream.redact(str(e).encode()).decode(errors="replace")
+            run.info["error"] = type(e).__name__ + ": " + detail[:250]
         finally:
             if run.image != IMAGE:
                 remove_prepared_image(run.image)
