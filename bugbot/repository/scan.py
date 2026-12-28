@@ -69,8 +69,13 @@ def _plan(repo: Path, language: str) -> tuple[str | None, list[str]]:
             "&& go mod download -modfile=/opt/bugbot-go/go.mod all "
             "&& cmp go.mod /opt/bugbot-go/go.mod"
         )
-        test = ("GOPROXY=off GOSUMDB=off go test -mod=readonly "
-                "-modfile=/opt/bugbot-go/go.mod -json -count=1 ./...")
+        # Nested go run inherits GOFLAGS. Allow test artifacts on a disposable
+        # copy only, keeping the actual checkout and verification mount intact.
+        test = ('work=$(mktemp -d) || exit 1; '
+                """trap 'rm -rf -- "$work"' EXIT; """
+                'cp -R . "$work/" && cd "$work" && '
+                "GOPROXY=off GOSUMDB=off GOFLAGS='-mod=readonly "
+                "-modfile=/opt/bugbot-go/go.mod' go test -json -count=1 ./...")
         return prepare, ["sh", "-c", test]
     return "go mod download", ["sh", "-c", "GOPROXY=off GOSUMDB=off go test -json -count=1 ./..."]
 
@@ -79,6 +84,8 @@ def _test_failures(language: str, result: TestResult) -> tuple[str, tuple[str, .
     if result.timed_out:
         return "test_timeout", ()
     output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", (result.stdout + "\n" + result.stderr)[-64000:])
+    if language == "go" and "missing go.sum entry for " in output:
+        return "test_infrastructure_failed", ()
     if language == "go" and any(line.startswith("{") for line in result.stdout.splitlines()):
         events = _go_events(result.stdout)
         failed = _go_cases(events, "fail")

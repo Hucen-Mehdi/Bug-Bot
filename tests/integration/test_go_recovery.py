@@ -21,9 +21,15 @@ def test_missing_checksums_survive_image_commit(tmp_path, monkeypatch):
         z.writestr(dep + "@v1.0.0/lib.go", "package lib\nconst N = 7\n")
     manifest = b"module example.org/app\n\ngo 1.13\n\nrequire example.org/lib v1.0.0\n"
     (tmp_path / "go.mod").write_bytes(manifest)
+    (tmp_path / "testdata").mkdir()
+    (tmp_path / "testdata/main.go").write_bytes(
+        b'package main\nimport _ "example.org/lib"\nfunc main() {}\n')
     (tmp_path / "app_test.go").write_bytes(
-        b'package app\nimport ("testing"; "example.org/lib")\n'
-        b'func TestDependency(t *testing.T) { if lib.N != 7 { t.Fatal(lib.N) } }\n')
+        b'package app\nimport ("testing"; "os"; "os/exec"; "example.org/lib")\n'
+        b'func TestDependency(t *testing.T) { if lib.N != 7 { t.Fatal(lib.N) } }\n'
+        b'func TestArtifact(t *testing.T) { if err := os.WriteFile("artifact", nil, 0600); err != nil { t.Fatal(err) } }\n'
+        b'func TestNested(t *testing.T) { out, err := exec.Command("go", "run", '
+        b'"testdata/main.go").CombinedOutput(); if err != nil { t.Fatal(err, string(out)) } }\n')
     prepare, command = _plan(tmp_path, "go")
     tag = "bb-checksum-" + uuid4().hex
     try:
@@ -32,6 +38,7 @@ def test_missing_checksums_survive_image_commit(tmp_path, monkeypatch):
         result = run_in_sandbox(tag, command, tmp_path, timeout=90, executable_tmp=True)
         assert _test_failures("go", result)[0] == "tests_passed", result.stderr
         assert "TestDependency" in result.stdout
+        assert not (tmp_path / "artifact").exists()
         assert not (tmp_path / "go.sum").exists()
         assert (tmp_path / "go.mod").read_bytes() == manifest
     finally:
