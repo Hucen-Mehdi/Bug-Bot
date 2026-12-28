@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 import simple_loop as loop
 import openmo_stream
 from bugbot.core.errors import BugBotError
+from bugbot.core.patch_review import review_changes
 from bugbot.execution.sandbox import _ignored_entries, _remove_container, run_in_sandbox
 from bugbot.execution.test_runner import TestResult
 from bugbot.patches.edit import _is_test_path
@@ -117,6 +118,11 @@ def auto_repair(url, *, timeout=1200):
         paths, diff = candidate_diff(before, after, lang)
         record = dict(stop=reason, steps=steps, tokens=tokens, changed=paths, verified=False)
         if not paths:
+            return record
+        flags = review_changes(before, after, paths, red + green)
+        if flags:
+            log(dict(event="review_required", findings=flags))
+            record.update(stop="review_required", findings=flags)
             return record
         for name in paths:
             target = work / name
