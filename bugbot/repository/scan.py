@@ -61,6 +61,17 @@ def _plan(repo: Path, language: str) -> tuple[str | None, list[str]]:
             )
             return command, ["sh", "-c", _JS_TEST]
         return None, ["node", "--test", "--test-reporter=tap"]
+    # Docker commits exclude the disposable workspace mount. Keep generated
+    # checksums beside an identical module file in the prepared image.
+    if not (repo / "go.sum").exists() and not (repo / "vendor").exists() and not (repo / "go.work").exists():
+        prepare = (
+            "mkdir /opt/bugbot-go && cp go.mod /opt/bugbot-go/go.mod "
+            "&& go mod download -modfile=/opt/bugbot-go/go.mod all "
+            "&& cmp go.mod /opt/bugbot-go/go.mod"
+        )
+        test = ("GOPROXY=off GOSUMDB=off go test -mod=readonly "
+                "-modfile=/opt/bugbot-go/go.mod -json -count=1 ./...")
+        return prepare, ["sh", "-c", test]
     return "go mod download", ["sh", "-c", "GOPROXY=off GOSUMDB=off go test -json -count=1 ./..."]
 
 
@@ -98,7 +109,7 @@ def _test_failures(language: str, result: TestResult) -> tuple[str, tuple[str, .
             return "ambiguous_test_identity", ()
     else:
         pattern = r"^[ \t]*--- FAIL: (\S+)"
-        infra = r"\b(?:build failed|setup failed|no required module provides package|module lookup disabled)\b"
+        infra = r"\b(?:build failed|setup failed|no required module provides package|module lookup disabled|missing go.sum entry)\b"
         no_tests = "[no test files]" in output and not re.search(r"^ok[ \t]", output, re.MULTILINE)
     if no_tests:
         return "no_tests", ()
