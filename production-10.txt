@@ -1,0 +1,10 @@
+https://github.com/grantjenks/python-diskcache
+https://github.com/tartley/colorama
+https://github.com/simplejson/simplejson
+https://github.com/python-poetry/tomlkit
+https://github.com/jsonpickle/jsonpickle
+https://github.com/tkrajina/gpxpy
+https://github.com/gweis/isodate
+https://github.com/davidhalter/parso
+https://github.com/benjaminp/six
+https://github.com/pypa/installer
