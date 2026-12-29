@@ -23,15 +23,16 @@ def test_bad_probe(code):
 
 def test_no_tests_or_duplicates():
     with pytest.raises(p.BugBotError):
-        p.patch({"tests/test_a.py": b"pass\n"},
-                [dict(path="tests/test_a.py", old="pass", new="x=2")], [])
+        p.checked_diff({"tests/test_a.py": b"pass\n"}, {"tests/test_a.py": b"x=2\n"}, [])
     with pytest.raises(ValueError):
-        p.patch({"a.py": b"pass\npass\n"}, [dict(path="a.py", old="pass", new="x=2")], [])
+        p.checked_diff({"a.py": b"pass\n"}, {"a.py": b"pass\n"}, [])
 
 
 def test_guard(tmp_path):
-    with pytest.raises(p.BugBotError):
-        p.Run(tmp_path, .000001, lambda *_: pytest.fail()).ask(p.FIX, "test")
+    run = p.Run(tmp_path, .000001, lambda *_: pytest.fail())
+    tools = p.Tools(run, "fixer", tmp_path, {}, lambda _: pytest.fail())
+    with pytest.raises(p.BugBotError, match="cost_guard"):
+        run.session(tools, "test", 4)
 
 
 @pytest.mark.skipif(not os.getenv("BB_DOCKER_TEST"), reason="requires local image")
@@ -43,16 +44,27 @@ def test_docker_recovery(tmp_path, monkeypatch):
     (repo/"test_calc.py").write_bytes(b"from calc import twice\ndef test_pos(): assert twice(2)==4\n")
     monkeypatch.setattr(p, "issues", lambda slug: [(1, 23, "twice loses negative sign")])
     probe = "from calc import twice\ndef test_regression(): assert twice(-2)==-4"
-    def fix(new):
-        return dict(edits=[dict(path="calc.py", old="abs(n)*2", new=new)])
-    replies = iter([dict(code=probe), fix("-abs(n)*2"), fix("-abs(n)*2"), fix("n*2"), dict(accept=True)])
+    bad = "EDIT calc.py 2 2\n    return -abs(n)*2"
+    read = "READ calc.py 1 2"
+    sequence = ["SEARCH twice", "PROBE\n"+probe, "TEST",
+                read, bad, "TEST", read, bad, "TEST",
+                read, "EDIT calc.py 2 2\n    return n*2", "TEST",
+                read, "ACCEPT consistent with both signs"]
+    replies = iter(sequence)
+    histories = []
     def fake(payload, timeout):
         assert payload["reasoning_effort"] == "high"
+        assert "response_format" not in payload
+        histories.append(json.loads(json.dumps(payload["messages"])))
         return dict(usage=dict(prompt_tokens=100, completion_tokens=30, total_tokens=130),
-                    choices=[dict(message=dict(content=json.dumps(next(replies))), finish_reason="stop")])
+                    choices=[dict(message=dict(content=next(replies)), finish_reason="stop")])
     run = p.Run(tmp_path, .20, fake)
     run.repair(repo, "org/calc")
-    assert run.info["solved"] and run.calls == 5
-    assert "test_pos" in (tmp_path/"context-2.txt").read_text()
+    assert run.info["solved"] and run.calls == len(sequence)
+    assert "test_pos" in (tmp_path/"rejection-1.txt").read_text()
+    assert "Duplicate rejected" in histories[9][-1]["content"]
+    assert all(len(histories[i]) == 2 for i in (0, 3, 12))
+    assert len({histories[i][0]["content"] for i in (0, 3, 12)}) == 3
+    assert run.tokens == 130*len(sequence) and 0 < run.money.spent <= run.money.cap
     assert (repo/"calc.py").read_text() == src and not (repo/p.TEST).exists()
     assert (tmp_path/"verified.diff").exists()
