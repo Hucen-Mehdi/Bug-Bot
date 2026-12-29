@@ -300,7 +300,9 @@ class Run:
             return
 
 
-def batch(urls):
+def batch(urls, *, total_cap=None, per_repo=.20):
+    if not 0 < per_repo <= .20 or (total_cap is not None and not 0 < total_cap <= .20*len(urls)):
+        raise ValueError("Invalid production budget")
     if not urls or any(not re.fullmatch(r"https://github\.com/[\w-]+/[\w-][\w.-]*", u) for u in urls):
         raise ValueError("Supply public GitHub repository URLs")
     load_dotenv(Path.cwd()/".env")
@@ -310,18 +312,18 @@ def batch(urls):
     remaining, total = usage()
     revision = loop.must(["git", "rev-parse", "HEAD"], 10).strip()
     (root/"manifest.json").write_text(json.dumps(dict(urls=urls, commit=revision, balance=remaining,
-                                                    billed=total, image=python_env.BASE), indent=2))
-    available = remaining
+                                                    billed=total, total_cap=total_cap, per_repo=per_repo, image=python_env.BASE), indent=2))
+    available = min(remaining-.001, total_cap if total_cap is not None else remaining)
     for i, url in enumerate(urls, 1):
         folder = root/str(i)
         folder.mkdir()
-        cap = min(.20, available-.001)
+        cap = min(per_repo, available)
         if cap <= 0:
             print("Balance exhausted", flush=True)
             break
         run = Run(folder, cap)
         print(i, url, flush=True)
-        run.info.update(url=url, commit="", error="")
+        run.info.update(cap=run.money.cap/1e9, url=url, commit="", error="")
         try:
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                 repo = clone_repository(url, Path(tmp)/"checkout", full=True, deadline=time.monotonic()+300)
@@ -343,7 +345,7 @@ def batch(urls):
         try:
             remaining, billed = usage()
             cost = round(billed-total, 9)
-            available = min(remaining, available-max(cost, run.money.spent/1e9))
+            available = min(remaining-.001, available-max(cost, run.money.spent/1e9))
             total = billed
             run.info.update(cost=cost, remaining=remaining)
             if cost < 0 or cost > cap:

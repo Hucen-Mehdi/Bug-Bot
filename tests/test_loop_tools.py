@@ -84,3 +84,51 @@ def test_global_step_limit(tmp_path):
     tools.run.turns = agent.MAX_STEPS
     with pytest.raises(p.BugBotError, match="limit"):
         tools.run.session(tools, "test", 6)
+
+
+def test_plain_xml_and_dsml_read_same_range(tmp_path):
+    tools = make(tmp_path, "reviewer")
+    xml = ('<invoke name="READ"><parameter name="path">src.py</parameter>'
+           '<parameter name="start">1</parameter><parameter name="end">2</parameter></invoke>')
+    wrapped = "<tool_calls>"+xml+"</tool_calls>"
+    dsml = wrapped.replace("<", "<\uff5cDSML\uff5c").replace("<\uff5cDSML\uff5c/", "</\uff5cDSML\uff5c")
+    expected = tools.dispatch("READ src.py 1 2")
+    assert "a=1" in expected[1]
+    for reply in [xml, wrapped, dsml, "<thinking> </thinking>\nREAD src.py 1 2"]:
+        assert tools.dispatch(reply) == expected
+    assert tools.dispatch('<list path="."></list>') == tools.dispatch("LIST .")
+
+
+@pytest.mark.parametrize("bad", [
+    "<tool_calls><list/><list/></tool_calls>", "<!DOCTYPE x><list/>",
+    '<invoke name="LIST"><parameter name="path">.</parameter><parameter name="path">.</parameter></invoke>',
+    '<read path="../outside" start="1" end="2"/>', '<run command="echo"/>',
+    '<edit path="src.py" start="1" end="1" replacement="a=0"/>',
+    "<list/> trailing text", "<list/><test/>", "<thinking>do not run</thinking>\nLIST",
+])
+def test_markup_cannot_bypass_dispatch(tmp_path, bad):
+    tools = make(tmp_path, "reviewer")
+    tools.dispatch("READ src.py 1 2")
+    assert tools.dispatch(bad)[1].startswith("Rejected")
+    assert not tools.edited
+
+
+def test_read_pages_without_granting_unseen_edits(tmp_path):
+    tools = make(tmp_path, "fixer")
+    tools.files["src.py"] = b"a=1\n"*210
+    text = tools.dispatch("READ src.py 1 220")[1]
+    assert "150: a=1" in text and "151: a=1" not in text
+    assert "151" in text
+    assert tools.dispatch("EDIT src.py 151 151\na=2")[1].startswith("Rejected")
+    assert tools.dispatch("READ src.py 151 210")[1].startswith("151: a=1")
+    assert tools.dispatch("EDIT src.py 151 151\na=2")[1].startswith("Staged")
+
+
+def test_self_closing_parameter_and_ambiguous_edit(tmp_path):
+    tools = make(tmp_path, "fixer")
+    xml = ('<invoke name="READ"><parameter name="path" string="src.py"/>'
+           '<parameter name="start" string="1"/><parameter name="end" string="2"/></invoke>')
+    assert tools.dispatch(xml)[1].startswith("1: a=1")
+    assert tools.dispatch("SEARCH a\nSEARCH b")[1].startswith("Rejected")
+    assert tools.dispatch('<invoke name="EDIT"><parameter name="replacement" string="unfinished')[1].startswith("Rejected")
+    assert not tools.edited

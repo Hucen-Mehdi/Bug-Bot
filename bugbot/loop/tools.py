@@ -1,5 +1,7 @@
 """Restricted production commands. Model text never goes to a host shell."""
 from pathlib import Path
+import re
+import xml.etree.ElementTree as ET
 
 from bugbot.core.errors import BugBotError
 from .context import clip
@@ -26,6 +28,66 @@ source with READ. DIFF shows changes. TEST reruns checks. No edits allowed.
 Reject hardcoding, unjustified expectations, bypasses and unrelated side effects.
 Finish with ACCEPT reason or REJECT reason.""",
 }
+
+
+def normalize_action(reply):
+    """Translate one XML/DSML invocation to the same restricted text protocol."""
+    reply = re.sub(r"^\s*<thinking>\s*</thinking>\s*", "", reply)
+    text = reply.strip()
+    if not text.startswith("<"):
+        return reply
+    if len(text) > 64000 or "<!" in text or "<?" in text:
+        raise ValueError("Unsupported markup")
+    text = re.sub(r"(<\/?)\uff5cDSML\uff5c", r"\1", text)
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise ValueError("Malformed action. Send one plain text command.") from exc
+    if root.tag == "tool_calls":
+        if (len(root) != 1 or root.attrib or (root.text or "").strip()
+                or (root[0].tail or "").strip()):
+            raise ValueError("Expected one invocation")
+        root = root[0]
+    if (root.text or "").strip():
+        raise ValueError("Expected named parameters")
+    if root.tag == "invoke" and set(root.attrib) == {"name"}:
+        cmd = root.attrib["name"].upper()
+        params = {}
+        for node in root:
+            key = node.get("name")
+            if (node.tag != "parameter" or len(node) or not key or key in params
+                    or set(node.attrib) - {"name", "string"} or (node.tail or "").strip()):
+                raise ValueError("Invalid or repeated parameter")
+            attr = node.get("string")
+            if node.text is not None and attr not in (None, "true", "false"):
+                raise ValueError("Ambiguous parameter")
+            if not node.text and key in {"replacement", "code"}:
+                raise ValueError("Use a plain text action for code")
+            params[key] = node.text if node.text is not None else attr or ""
+    elif not len(root):
+        cmd, params = root.tag.upper(), dict(root.attrib)
+    else:
+        raise ValueError("Unknown invocation")
+    fields = {"LIST": ("path",), "SEARCH": ("literal",), "READ": ("path", "start", "end"),
+              "EDIT": ("path", "start", "end", "replacement"), "DELETE": ("path", "start", "end"),
+              "PROBE": ("code",), "TEST": (), "DIFF": (), "ACCEPT": ("reason",),
+              "REJECT": ("reason",), "SKIP": ("reason",)}
+    if cmd == "TEST" and set(params) == {"reason"}:
+        return "TEST"
+    if cmd == "LIST" and not params:
+        return cmd
+    if cmd not in fields or set(params) != set(fields[cmd]):
+        raise ValueError("Unknown action or parameters. Use plain text syntax.")
+    result = cmd
+    for key in fields[cmd]:
+        value = params[key]
+        if key in {"replacement", "code"}:
+            result += "\n"+value
+        elif not value.strip() or "\n" in value or "\r" in value:
+            raise ValueError("Invalid command argument")
+        else:
+            result += " "+value
+    return result
 
 
 class Tools:
@@ -56,7 +118,7 @@ class Tools:
     def dispatch(self, reply):
         self.run.save(f"reply-{self.run.calls}.txt", reply)
         try:
-            return self.action(reply)
+            return self.action(normalize_action(reply))
         except (ValueError, SyntaxError, BugBotError) as e:
             return None, "Rejected action: "+str(e)
 
@@ -84,15 +146,25 @@ class Tools:
                 raise ValueError("Unknown file. Use LIST.")
             i, j = int(start)-1, int(end)
             lines = self.files[path].decode().splitlines(keepends=True)
-            if not 0 <= i < j <= i+150 or i >= len(lines):
+            if not 0 <= i < j or i >= len(lines):
                 raise ValueError("Invalid range")
             if cmd == "READ":
-                j = min(j, len(lines))
-                view = "".join(f"{k+1}: {lines[k]}" for k in range(i, j))
-                if len(view) > 5900:
-                    raise ValueError("Read a smaller range")
-                self.read.setdefault(path, set()).update(range(i, j))
+                view = ""
+                end = i
+                while end < min(j, len(lines), i+150):
+                    line = f"{end+1}: {lines[end]}"
+                    if len(view)+len(line) > 5800:
+                        break
+                    view += line
+                    end += 1
+                if not view:
+                    raise ValueError("Line too long to display safely")
+                self.read.setdefault(path, set()).update(range(i, end))
+                if end < min(j, len(lines)):
+                    view += f"\nContinue with READ {path} {end+1} {j}"
                 return None, view
+            if j > i+150:
+                raise ValueError("Edit at most 150 lines")
             if not self.can_edit_source or path not in self.source:
                 raise ValueError("Protected path or read-only role")
             if not set(range(i, j)) <= self.read.get(path, set()):

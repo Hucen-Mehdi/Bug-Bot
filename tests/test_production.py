@@ -68,3 +68,23 @@ def test_docker_recovery(tmp_path, monkeypatch):
     assert run.tokens == 130*len(sequence) and 0 < run.money.spent <= run.money.cap
     assert (repo/"calc.py").read_text() == src and not (repo/p.TEST).exists()
     assert (tmp_path/"verified.diff").exists()
+
+
+def test_batch_limits_include_holds(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(p.loop, "must", lambda *_: "offline")
+    monkeypatch.setattr(p, "usage", lambda: (1.5, 0.0))
+    def blocked(*args, **kwargs):
+        raise p.BugBotError("offline")
+    monkeypatch.setattr(p, "clone_repository", blocked)
+    caps = []
+    original = p.Run
+    def fake(folder, cap):
+        run = original(folder, cap, lambda *_: pytest.fail())
+        caps.append(run.money.cap)
+        run.money.spent = run.money.held = run.money.cap
+        return run
+    monkeypatch.setattr(p, "Run", fake)
+    p.batch(["https://github.com/org/demo"]*2, total_cap=.30)
+    assert caps[0] == 200_000_000 and 99_999_999 <= caps[1] <= 100_000_000
+    assert sum(caps) <= 300_000_000
