@@ -19,9 +19,8 @@ import openmo_stream
 from bugbot.core.auto import candidate_diff
 from bugbot.core.errors import BugBotError
 from bugbot.core.patch_review import review_changes
-from bugbot.execution.sandbox import (
-    _ignored_entries, prepare_image, remove_prepared_image, run_in_sandbox,
-)
+from bugbot.execution import python_env
+from bugbot.execution.sandbox import _ignored_entries, remove_prepared_image
 from bugbot.patches.edit import _is_test_path
 from bugbot.repository.manager import clone_repository
 
@@ -43,12 +42,7 @@ side effects. Return {"accept":true,"reason":"..."} or accept false with concret
 DISCLOSURE = ("This pull request was produced by an autonomous agent I built. "
               "Please tell me if you would rather not receive such contributions.")
 TEST = "test_bugbot_issue.py"
-IMAGE = "bb-prod9:more"
-DEPS = {"dateutil": "python-dateutil", "pytest_mock": "pytest-mock", "packaging": "packaging",
-        "tomli": "tomli", "tomli_w": "tomli-w", "tzdata": "tzdata", "numpy": "numpy",
-        "simplejson": "simplejson", "pytest_benchmark": "pytest-benchmark", "yaml": "pyyaml",
-        "jsonschema": "jsonschema", "pytest_asyncio": "pytest-asyncio", "rich": "rich",
-        "pytest_subtests": "pytest-subtests", "more_itertools": "more-itertools"}
+UNPACKAGED_IMAGE = "bb-prod9:more"
 
 
 def fetch(url, key=None):
@@ -171,11 +165,6 @@ def patch(tree, edits, cases):
 
 
 
-def outcomes(out):
-    return {name: state for name, state in re.findall(
-        r"^([^\n]+?::[^\n]+?) +(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b", out, re.M)}
-
-
 def failure(out):
     return out.split(" FAILURES ", 1)[-1][-2300:]
 
@@ -184,7 +173,7 @@ class Run:
     def __init__(self, folder, cap, transport=None):
         self.folder = folder
         self.start = time.monotonic()
-        self.image = IMAGE
+        self.image = UNPACKAGED_IMAGE
         self.tokens = self.calls = 0
         self.info = dict(solved=False, stage="checkout", issue="", passed=0)
         self.money = loop.DeepSeekBudget(cap, self.log, transport or self.traced_request)
@@ -232,13 +221,9 @@ class Run:
         raise BugBotError("Incomplete model response")
 
     def test(self, repo, name, probe=False):
-        cmd = ('set -e; w=$(mktemp -d); cp -R . "$w/"; cd "$w"; '
-               'export PYTHONPATH="$w:$w/src"; python -m pytest --color=no -vv '
-               '-p no:cacheprovider --tb=short' + (" -o addopts= "+TEST if probe else ""))
-        result = run_in_sandbox(self.image, ["sh", "-c", cmd], repo, timeout=150)
-        out = result.stdout+"\n"+result.stderr
+        rc, states, out = python_env.execute(repo, self.image, self.cfg, TEST if probe else None)
         self.save(name+".log", out)
-        return result.return_code, outcomes(out), out
+        return rc, states, out
 
     def reproduce(self, repo, slug, tree):
         self.info["stage"] = "issue discovery"
@@ -273,20 +258,15 @@ class Run:
                 target.unlink()
         raise BugBotError("No reproducible issue")
 
-    def repair(self, repo, slug):
+    def repair(self, repo, slug, description="", executables=None):
         self.info["stage"] = "preflight"
-        rc, base, out = self.test(repo, "baseline")
-        if rc not in (0, 1) or not base or "ERROR" in base.values():
-            missing = set(re.findall(r"No module named '(\w+)'", out))
-            deps = [DEPS[k] for k in sorted(missing & DEPS.keys())
-                    if not (repo/k).exists() and not (repo/"src"/k).exists()]
-            if deps:
-                self.image = prepare_image(IMAGE, "python -m pip install --only-binary=:all: "+
-                                           " ".join(deps), "bb-deps-"+uuid4().hex, timeout=120)
-                rc, base, out = self.test(repo, "prepared")
-        if (rc not in (0, 1) or not base or "ERROR" in base.values()
-                or bool(rc) != ("FAILED" in base.values())):
-            raise BugBotError("Unusable baseline")
+        self.cfg = python_env.plan(repo, description)
+        if executables is not None:
+            self.cfg["executables"] = executables
+        self.save("environment.json", json.dumps(self.cfg, indent=2))
+        if self.cfg["packaged"]:
+            self.image = python_env.install(repo, self.cfg)
+        rc, base, out = python_env.verify(repo, self.image, self.cfg, self.folder)
         tree = sources(repo)
         if not tree:
             raise BugBotError("No Python source")
@@ -295,8 +275,6 @@ class Run:
         if not required:
             raise BugBotError("No executed tests")
         if rc:
-            if "FAILED" not in base.values() or self.test(repo, "repeat")[:2] != (rc, base):
-                raise BugBotError("Unstable baseline")
             report, code, trace = slug+" failing suite", "", failure(out)
         else:
             report, code, trace = self.reproduce(repo, slug, tree)
@@ -371,7 +349,7 @@ def batch(urls):
     remaining, total = usage()
     revision = loop.must(["git", "rev-parse", "HEAD"], 10).strip()
     (root/"manifest.json").write_text(json.dumps(dict(urls=urls, commit=revision, balance=remaining,
-                                                    billed=total, image=IMAGE), indent=2))
+                                                    billed=total, image=python_env.BASE), indent=2))
     available = remaining
     for i, url in enumerate(urls, 1):
         folder = root/str(i)
@@ -385,16 +363,18 @@ def batch(urls):
         run.info.update(url=url, commit="", error="")
         try:
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-                repo = clone_repository(url, Path(tmp)/"checkout", deadline=time.monotonic()+75)
-                run.info["commit"] = loop.must(["git", "-C", str(repo), "rev-parse", "HEAD"], 10).strip()
+                repo = clone_repository(url, Path(tmp)/"checkout", full=True, deadline=time.monotonic()+300)
+                meta = python_env.metadata(repo)
+                run.save("checkout.json", json.dumps(meta))
+                run.info["commit"] = meta["commit"]
                 clean = Path(tmp)/"clean"
                 shutil.copytree(repo, clean, ignore=_ignored_entries)
-                run.repair(clean, url.split("github.com/")[1])
+                run.repair(clean, url.split("github.com/")[1], meta["description"], meta["executables"])
         except Exception as e:
             detail = openmo_stream.redact(str(e).encode()).decode(errors="replace")
             run.info["error"] = type(e).__name__ + ": " + detail[:250]
         finally:
-            if run.image != IMAGE:
+            if run.image != UNPACKAGED_IMAGE:
                 remove_prepared_image(run.image)
         run.info.update(seconds=round(time.monotonic()-run.start, 1), tokens=run.tokens,
                         requests=run.calls, reserved=run.money.spent/1e9, cost="", remaining="")

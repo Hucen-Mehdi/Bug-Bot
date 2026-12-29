@@ -19,6 +19,7 @@ def clone_repository(
     test_files: list[str] | None = None,
     snapshot_cache: Path | None = None,
     deadline: float | None = None,
+    full: bool = False,
 ) -> Path:
     parsed = urlparse(repo_url)
     if os.getenv("BUGBOT_MODEL_PROVIDER")=="fake" and Path(repo_url).is_dir():
@@ -64,7 +65,12 @@ def clone_repository(
 
         stage = "cloning"
         clone_cmd = ["git", "clone", "-q", "-c", "core.autocrlf=false"]
-        if snapshot_cache is not None:
+        if full:
+            if snapshot_cache or fix_commit or test_files:
+                raise RepositoryError("Full checkout does not overlay benchmark files.")
+            clone_cmd += ["--tags"]
+            source = repo_url
+        elif snapshot_cache is not None:
             if not parent_commit or not fix_commit or not snapshot_cache.is_dir():
                 raise RepositoryError("Cached checkout requires both pinned revisions and a snapshot directory.")
             objects = (snapshot_cache.resolve() / "objects")
@@ -131,6 +137,14 @@ def clone_repository(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
 
+        if full and (destination / ".gitmodules").is_file():
+            stage = "initializing submodules"
+            subprocess.run(
+                ["git", "-C", str(destination), "-c", "credential.helper=", "-c",
+                 "protocol.allow=never", "-c", "protocol.https.allow=always",
+                 "-c", "core.autocrlf=false", "submodule", "update", "--init", "--recursive"],
+                check=True, capture_output=True, timeout=limit(180),
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https"})
     except RepositoryError:
         raise
     except subprocess.TimeoutExpired as exc:

@@ -1,0 +1,329 @@
+"""Infer Python test environments without executing repository workflows on the host."""
+import ast
+import configparser
+import json
+import re
+import shlex
+import subprocess
+from pathlib import Path
+from uuid import uuid4
+
+try:
+    import tomllib
+except ImportError:
+    import tomli as tomllib
+
+from bugbot.core.errors import BugBotError
+from bugbot.execution.sandbox import prepare_image, run_in_sandbox
+
+BASE = "python:3.12-slim"
+WORK = "/tmp/bugbot-project"
+
+
+def metadata(repo):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], timeout=30).decode().strip()
+    entries = git("ls-files", "--stage", "--recurse-submodules", "-z").split("\0")
+    executable = [e.split("\t", 1)[1] for e in entries if e.startswith("100755 ")]
+    return {"executables": executable, "commit": git("rev-parse", "HEAD"), "description": git("describe", "--tags", "--always"),
+            "shallow": git("rev-parse", "--is-shallow-repository"),
+            "submodules": git("submodule", "status", "--recursive")}
+
+
+def plan(repo, description=""):
+    def read(name):
+        path = repo/name
+        return path.read_text(encoding="utf8", errors="replace") if path.is_file() else ""
+
+    manifest = tomllib.loads(read("pyproject.toml"))
+    project = manifest.get("project", {})
+    deps, extras, requirements, env = {"pytest": "runner"}, {}, {}, {}
+    command = None
+    runner = "pytest"
+    targets = []
+    origin = "default pytest discovery"
+    choices = []
+    workflows = sorted((repo/".github/workflows").glob("*.y*ml"),
+                       key=lambda p: (not bool(re.match("test|ci|integration", p.stem)), p.name))
+
+    def add_req(name, source):
+        if (re.fullmatch(r"[\w./-]+\.txt", name) and not Path(name).is_absolute()
+                and ".." not in Path(name).parts and not name.startswith("-") and (repo/name).is_file()):
+            requirements.setdefault(name, source)
+
+    def add_extra(name, source):
+        if re.fullmatch(r"[\w-]+", name):
+            extras.setdefault(name, source)
+
+    def add_dep(dep, source):
+        if re.fullmatch(r"[\w][\w.-]*(?:\[[\w,-]+\])?[<>=!~.,* \w-]*", dep):
+            deps.setdefault(dep, source)
+
+    for path in workflows:
+        source = path.relative_to(repo).as_posix()
+        if re.search(r"lint|release|publish", path.name, re.I):
+            continue
+        text = read(source)
+        for line in text.splitlines():
+            if re.match(r"^\s*(?:-\s*)?(?:name:|#)", line):
+                continue
+            if "pip install" in line:
+                for req in re.findall(r"-r\s+([\w./-]+\.txt)", line):
+                    add_req(req, source)
+                for group in re.findall(r"\.\[([\w,-]+)\]", line):
+                    for extra in group.split(","):
+                        if re.match("test|dev", extra):
+                            add_extra(extra, source)
+                for pkg in re.findall(r"\bpytest(?:-[\w-]+)?\b", line):
+                    add_dep(pkg, source)
+            if command:
+                continue
+            if re.search(r"\bmake test\s*$", line):
+                rule = re.search(r"(?m)^test:.*\n((?:\t.*\n?)+)", read("Makefile"))
+                if rule:
+                    line = rule[1].strip()
+                    source += " -> Makefile:test"
+            if re.search(r"(?:^|\s)(?:pytest|unittest)(?:\s|$)", line) and "install" not in line:
+                command, origin = line.strip(), source
+            elif re.search(r"\b(?:tox|nox)\s+-", line):
+                choices.append(source+" -> "+("tox" if "tox" in line else "nox"))
+
+    tox = configparser.ConfigParser(interpolation=None, strict=False)
+    tox.read_string(read("tox.ini"))
+    section = tox["testenv"] if "testenv" in tox else {}
+    for dep in section.get("deps", "").splitlines():
+        dep = dep.strip()
+        if dep.startswith("-r"):
+            add_req(dep[2:].strip(), "tox.ini")
+        else:
+            add_dep(dep, "tox.ini")
+    for extra in section.get("extras", "").split():
+        add_extra(extra, "tox.ini")
+    for line in section.get("setenv", "").splitlines():
+        key, _, value = line.strip().partition("=")
+        if key in {"DJANGO_SETTINGS_MODULE", "PYTHONWARNINGS", "TZ"} and re.fullmatch(r"[\w.]+", value):
+            env[key] = value
+    if not command:
+        for line in section.get("commands", "").splitlines():
+            if re.search(r"\b(pytest|unittest)\b", line) and not line.strip().startswith("#"):
+                command, origin = line.strip(), "tox.ini [testenv]"
+                break
+    if not command and read("noxfile.py"):
+        for fn in ast.parse(read("noxfile.py")).body:
+            if not isinstance(fn, ast.FunctionDef) or fn.name not in {"test", "tests"}:
+                continue
+            for call in ast.walk(fn):
+                if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+                    continue
+                args = [a.value for a in call.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+                if call.func.attr == "install":
+                    if args[:1] == ["-r"] and len(args) > 1:
+                        add_req(args[1], "noxfile.py")
+                    else:
+                        for dep in args:
+                            add_dep(dep, "noxfile.py")
+                if call.func.attr == "run" and args[:1] == ["pytest"]:
+                    command, origin = " ".join(args), "noxfile.py:"+fn.name
+
+    if not extras and not requirements:
+        for key in ("test", "tests", "testing", "dev"):
+            if key in project.get("optional-dependencies", {}):
+                add_extra(key, "pyproject.toml")
+                break
+            if key in manifest.get("dependency-groups", {}):
+                for dep in manifest["dependency-groups"][key]:
+                    if isinstance(dep, str):
+                        add_dep(dep, "pyproject.toml dependency-groups."+key)
+                break
+        if not extras and len(deps) == 1 and not command:
+            for name in ("requirements-test.txt", "requirements-testing.txt", "tests/requirements.txt",
+                         "requirements-dev.txt", "requirements.txt"):
+                add_req(name, "manifest")
+                if requirements:
+                    break
+
+    if command:
+        runner = "unittest" if "unittest" in command else "pytest"
+        args = shlex.split(command.split(runner, 1)[1])
+        for arg in args:
+            if runner == "unittest" and re.fullmatch(r"discover|-p|[\w.*]+", arg):
+                targets.append(arg)
+            elif runner == "pytest" and re.fullmatch(r"[\w./-]+", arg) and not arg.startswith(("-", "/")):
+                if ".." not in Path(arg).parts and (repo/arg).exists():
+                    targets.append(arg)
+            elif re.fullmatch(r"--cov(?:-fail-under)?=[\w.]+|--cov(?:-append)?|--cov-branch", arg):
+                targets.append(arg)
+    src = repo/"src" if (repo/"src").is_dir() else repo
+    modules = [p.name for p in sorted(src.iterdir()) if p.name.isidentifier()
+               and (p/"__init__.py").is_file() and p.name not in {"tests", "test", "docs", "examples", "scripts"}]
+    name = project.get("name", "").replace("-", "_")
+    if not name:
+        found = re.search(r"""\bname\s*=\s*['"]([\w.-]+)""", read("setup.py"))
+        name = found[1].replace("-", "_") if found else ""
+    if name and (name in modules or (src/(name+".py")).is_file()):
+        modules = [name]
+    if not modules:
+        modules = [p.stem for p in sorted(src.glob("*.py")) if p.stem.isidentifier()
+                   and p.stem not in {"setup", "conftest", "noxfile"} and not p.stem.startswith("test")]
+    version = ""
+    if "setuptools_scm" in read("pyproject.toml"):
+        match = re.fullmatch(r"v?(\d+(?:\.\d+)+)(?:-(\d+)-g([a-f0-9]+))?", description)
+        if match:
+            version = match[1] + (f".post{match[2]}+g{match[3]}" if match[2] else "")
+    scm = manifest.get("tool", {}).get("setuptools_scm", {})
+    generated = scm.get("write_to") or scm.get("version_file") or ""
+    if (not re.fullmatch(r"[\w./-]+\.py", generated) or generated.startswith(("/", "-"))
+            or ".." in Path(generated).parts or (repo/generated).exists()):
+        generated = ""
+    packaged = any((repo/f).is_file() for f in ("pyproject.toml", "setup.py", "setup.cfg"))
+    # Only accept a pure-Python build flag explicitly used in CI and setup.py.
+    build_env = {}
+    setup = read("setup.py")
+    if re.search(r"\bExtension\(", setup):
+        for path in workflows:
+            source = path.relative_to(repo).as_posix()
+            for flag in re.findall(r"\b(DISABLE_[A-Z_]+)=1\s+python\S*\s+setup.py\s+bdist_wheel", read(source)):
+                if re.search(r"""os\.environ\.get\(['"]"""+flag+r"""['"]\)\s*==\s*['"]1['"]""", setup):
+                    build_env[flag] = source
+    return dict(deps=deps, extras=extras, requirements=requirements, env=env, runner=runner,
+                origin=origin, selected=command, targets=targets, modules=modules, choices=choices,
+                build_env=build_env, generated=generated, scm_version=version, packaged=packaged, base=BASE)
+
+
+def install(repo, cfg):
+    if not cfg["packaged"]:
+        raise BugBotError("No installable Python project")
+    project = "." + ("["+",".join(cfg["extras"])+"]" if cfg["extras"] else "")
+    args = ["python", "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir",
+            "-e", project, *cfg["deps"]]
+    for req in cfg["requirements"]:
+        args.extend(["-r", req])
+    cmd = f"set -e; cp -R /workspace {WORK}; cd {WORK}; "
+    if cfg["scm_version"]:
+        cmd += "export SETUPTOOLS_SCM_PRETEND_VERSION="+shlex.quote(cfg["scm_version"])+"; "
+    cmd += shlex.join(["env", *[key+"=1" for key in cfg["build_env"]], *args])
+    if cfg["generated"]:
+        cmd += "; mkdir /opt/generated; cp --parents "+shlex.quote(cfg["generated"])+" /opt/generated/"
+    return prepare_image(BASE, cmd, "bb-python-"+uuid4().hex, repository=repo, timeout=1200)
+
+
+
+# Executed only in a network-disabled container. Emit test identities even
+# when pytest plugins change progress formatting or unittest uses stderr.
+IMPORTS = r"""
+import importlib, json, pathlib, sys
+root = pathlib.Path.cwd()
+modules = json.loads(sys.argv[1])
+if not modules:
+    raise RuntimeError("No import target")
+for name in modules:
+    path = pathlib.Path(importlib.import_module(name).__file__).resolve()
+    print("BB_IMPORT", name, path, flush=True)
+    if root not in path.parents:
+        raise RuntimeError("Import outside workspace")
+print("BB_IMPORTS_OK", flush=True)
+"""
+
+DRIVER = r"""
+import json, sys
+mode, args = json.loads(sys.argv[1])
+sys.argv = [mode, *args]
+cases = {}
+if mode == "unittest":
+    import unittest
+    class Result(unittest.TextTestResult):
+        def startTest(self, test):
+            cases[test.id()] = "FAILED"
+            super().startTest(test)
+        def addSuccess(self, test):
+            cases[test.id()] = "PASSED"
+            super().addSuccess(test)
+        def addSkip(self, test, reason):
+            cases[test.id()] = "SKIPPED"
+            super().addSkip(test, reason)
+        def addExpectedFailure(self, test, err):
+            cases[test.id()] = "XFAIL"
+            super().addExpectedFailure(test, err)
+    suite = unittest.main(module=None, exit=False,
+        testRunner=unittest.TextTestRunner(verbosity=2, resultclass=Result)).result
+    rc = 2 if suite.errors else int(not suite.wasSuccessful())
+else:
+    import pytest
+    class Results:
+        def pytest_runtest_logreport(self, report):
+            key = report.nodeid
+            if report.failed:
+                cases[key] = "FAILED" if report.when == "call" else "ERROR"
+            elif report.skipped:
+                cases.setdefault(key, "XFAIL" if hasattr(report, "wasxfail") else "SKIPPED")
+            elif report.when == "call":
+                cases[key] = "XPASS" if hasattr(report, "wasxfail") else "PASSED"
+    rc = pytest.main(args, plugins=[Results()])
+print("\nBB_RESULTS "+json.dumps(cases), flush=True)
+sys.exit(rc)
+"""
+
+
+def restore_modes(cfg):
+    # Windows bind mounts can mark every file executable. Restore Git modes
+    # only in the throwaway writable copy.
+    if "executables" not in cfg:
+        return ""
+    cmd = "find . -type f -exec chmod 644 {} +; "
+    for name in cfg["executables"]:
+        if not name or name.startswith("/") or ".." in name.split("/"):
+            raise BugBotError("Invalid tracked path")
+        path = shlex.quote("./"+name)
+        cmd += f"if test -f {path}; then chmod 755 -- {path}; fi; "
+    return cmd
+
+
+def execute(repo, image, cfg, probe=None):
+    mode = "pytest" if probe else cfg["runner"]
+    args = ["-o", "addopts=", probe] if probe else list(cfg["targets"])
+    if mode == "pytest":
+        args += ["--color=no", "-vv", "-p", "no:cacheprovider", "--tb=short"]
+
+    run = f"set -e; cp -R /workspace {WORK}; cd {WORK}; "
+    if cfg["generated"]:
+        run += "cp -R /opt/generated/. ./; "
+    run += restore_modes(cfg)
+    run += 'export PYTHONPATH="$PWD:$PWD/src"; '
+    prefix = ["env", "PYTEST_XDIST_AUTO_NUM_WORKERS=2", *[f"{k}={v}" for k, v in cfg["env"].items()], "python", "-c"]
+    # Keep imports out of the test process so coverage instruments module startup.
+    run += shlex.join([*prefix, IMPORTS, json.dumps(cfg["modules"])]) + "; "
+    run += shlex.join([*prefix, DRIVER, json.dumps([mode, args])])
+    result = run_in_sandbox(image, ["sh", "-c", run], repo, timeout=360)
+    out = result.stdout+"\n"+result.stderr
+    records = re.findall(r"^BB_RESULTS (.+)$", result.stdout, re.M)
+    cases = json.loads(records[0]) if len(records) == 1 else {}
+    return result.return_code, cases, re.sub(r"^BB_RESULTS .+$", "", out, flags=re.M)
+
+
+def gate(first, second):
+    for rc, cases, out in (first, second):
+        if "BB_IMPORTS_OK" not in out.splitlines():
+            return "imports"
+        if not cases or not {"PASSED", "FAILED"}.intersection(cases.values()):
+            return "collection"
+        if rc not in (0, 1) or "ERROR" in cases.values() or bool(rc) != ("FAILED" in cases.values()):
+            return "execution"
+    if first[:2] != second[:2]:
+        return "repeatability"
+    return "ready"
+
+
+def verify(repo, image, cfg, folder):
+    runs = []
+    for name in ("baseline", "repeat"):
+        result = execute(repo, image, cfg)
+        (folder/(name+".log")).write_bytes(result[2].encode())
+        (folder/(name+".json")).write_text(json.dumps(result[1], sort_keys=True))
+        runs.append(result)
+    stage = gate(*runs)
+    (folder/"gate.json").write_text(json.dumps(dict(stage=stage, codes=[r[0] for r in runs],
+        counts=[len(r[1]) for r in runs], passed=list(runs[0][1].values()).count("PASSED"),
+        failed=list(runs[0][1].values()).count("FAILED"))))
+    if stage != "ready":
+        raise BugBotError("Environment gate failed: "+stage)
+    return runs[0]
