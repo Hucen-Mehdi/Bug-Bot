@@ -113,3 +113,25 @@ def test_bounded_recovery(mode):
     if len(calls) == 2:
         assert calls[1]["response_format"] == {"type":"json_object"}
         assert calls[1]["messages"] != calls[0]["messages"]
+
+
+@pytest.mark.parametrize("rc,code,repeat", [(6,b"000",True),(28,b"200",False),(0,b"502",False)])
+def test_only_retry_unsent_dns(monkeypatch, rc, code, repeat):
+    monkeypatch.setenv("OPENMO_API_KEY", "dummy")
+    first = SimpleNamespace(returncode=rc, stdout=b"\n"+code)
+    ok = SimpleNamespace(returncode=0, stdout=packet("DONE","stop")+usage+done+b"\n200")
+    with patch.object(stream.subprocess, "run", side_effect=[first,ok]) as send, patch.object(stream.time,"sleep"):
+        if repeat:
+            assert stream.send({"model":"test"},20)["usage"]["total_tokens"] == 16
+        else:
+            with pytest.raises(stream.StreamError):
+                stream.send({"model":"test"},20)
+        assert send.call_count == 1+int(repeat)
+
+
+def test_persistent_dns_stops(monkeypatch):
+    monkeypatch.setenv("OPENMO_API_KEY", "dummy")
+    with patch.object(stream.subprocess,"run",return_value=SimpleNamespace(returncode=6,stdout=b"\n000")) as send, patch.object(stream.time,"sleep"):
+        with pytest.raises(ConnectionError):
+            stream.send({"model":"test"},20)
+        assert send.call_count == 2

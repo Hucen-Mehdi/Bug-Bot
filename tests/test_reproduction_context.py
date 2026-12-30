@@ -38,3 +38,20 @@ def test_invalid_reply_not_repeated_and_probe_reminder(tmp_path, monkeypatch):
         run.session(tools, "report", 20)
     assert "No probe yet" in history[3]
     assert len(history) == 6
+
+
+def test_probe_paths_are_real_and_unambiguous():
+    probe = "from demo.engine.queue import Queue\nimport other"
+    src = {"src/demo/engine/queue.py": b"", "other.py": b"", "src/other.py": b""}
+    facts = workspace_facts({}, src, "", probe)
+    assert "src/demo/engine/queue.py" in facts and "other.py" not in facts
+
+
+def test_failed_session_retains_usage(tmp_path):
+    def fake(*_):
+        raise ConnectionError("offline")
+    run = production.Run(tmp_path, .2, fake)
+    run.log({"event": "usage", "usage": {"total_tokens": 123}})
+    with pytest.raises(ConnectionError):
+        run.session(production.Tools(run, "fixer", tmp_path, {}, None), "demo", 2)
+    assert run.tokens == 123 and run.money.held == 0

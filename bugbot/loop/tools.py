@@ -1,4 +1,5 @@
 """Production Bash actions. Only controller-validated bytes survive a sandbox."""
+import ast
 import base64
 import json
 import re
@@ -113,12 +114,29 @@ def editable(name):
                                          "config.py", "settings.py", "toxfile.py", "tests.py", "test.py"})
 
 
-def workspace_facts(cfg, source, report):
+def workspace_facts(cfg, source, report, probe=""):
     modules = cfg.get("modules", [])
     roots = {m: next((p for p in (f"src/{m}/__init__.py", f"{m}/__init__.py",
                                  f"src/{m}.py", f"{m}.py") if p in source), "")
              for m in modules[:8]}
     facts = ["Verified workspace imports: "+json.dumps(roots)] if roots else []
+    if probe:
+        imported = set()
+        for node in ast.walk(ast.parse(probe)):
+            if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                imported.add(node.module)
+                imported.update(node.module+"."+a.name for a in node.names)
+            elif isinstance(node, ast.Import):
+                imported.update(a.name for a in node.names)
+        paths = []
+        for module in sorted(imported):
+            name = module.replace(".", "/")
+            matches = [prefix+name+suffix for prefix in ("", "src/")
+                       for suffix in (".py", "/__init__.py") if prefix+name+suffix in source]
+            if len(matches) == 1:
+                paths.append(matches[0])
+        if paths:
+            facts.append("Regression import paths relative to current directory: "+json.dumps(paths[:10]))
     # Only return literal matches in actual source. Never evaluate issue text.
     terms = list(dict.fromkeys(re.findall(r"\b(?:\w*Error|Exception):\s*([^\n\x60]{12,140})", report)))
     for term in terms[:3]:

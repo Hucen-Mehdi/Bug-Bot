@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import time
 
 
 class RequestRejected(Exception):
@@ -79,16 +80,31 @@ def exchange(payload, timeout, *, trace=None):
     config = ('header = "Authorization: Bearer ' + key + '"\n'
               'header = "Content-Type: application/json"\n'
               'data = ' + json.dumps(wire) + '\n')
-    try:
-        proc = subprocess.run(
-            ["curl", "-q", "-sS", "--max-time", str(timeout), "--config", "-",
-             "--write-out", "\n%{http_code}", "https://openmo.dev/v1/chat/completions"],
-            input=config.encode(), capture_output=True, timeout=timeout + 2)
-    except subprocess.TimeoutExpired as exc:
-        if trace is not None:
-            trace("partial.bin", redact(exc.stdout or b""))
-        raise StreamError("Streaming deadline reached") from exc
-    raw, _, status = proc.stdout.rpartition(b"\n")
+    deadline = time.monotonic()+timeout
+    for attempt in range(2):
+        left = deadline-time.monotonic()
+        if left <= 0:
+            raise StreamError("Streaming deadline reached")
+        try:
+            proc = subprocess.run(
+                ["curl", "-q", "-sS", "--max-time", str(left), "--config", "-",
+                 "--write-out", "\n%{http_code}", "https://openmo.dev/v1/chat/completions"],
+                input=config.encode(), capture_output=True, timeout=left + 2)
+        except subprocess.TimeoutExpired as exc:
+            if trace is not None:
+                trace("partial.bin", redact(exc.stdout or b""))
+            raise StreamError("Streaming deadline reached") from exc
+        raw, _, status = proc.stdout.rpartition(b"\n")
+        # Only DNS resolution failure before transmission is safe to repeat here.
+        if proc.returncode != 6 or raw or status != b"000":
+            break
+        if attempt or deadline-time.monotonic() <= 6:
+            if trace:
+                trace("status.txt", status)
+            raise ConnectionError("OpenMo DNS unavailable before transmission")
+        if trace:
+            trace("dns-retry.txt", b"curl 6, no HTTP response")
+        time.sleep(5)
     if trace is not None:
         trace("status.txt", status[:3])
         if proc.returncode or status != b"200":

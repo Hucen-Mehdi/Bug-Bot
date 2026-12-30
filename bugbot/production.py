@@ -131,6 +131,8 @@ class Run:
         return openmo_stream.send(body, timeout, trace=save_trace)
 
     def log(self, event):
+        if event.get("event") == "usage":
+            self.tokens += event["usage"]["total_tokens"]
         if event.get("event") == "request":
             self.calls += 1
         with (self.folder/"events.jsonl").open("a", encoding="utf8") as f:
@@ -162,7 +164,6 @@ class Run:
         finally:
             self.money.cap = original
         self.turns += steps
-        self.tokens += tokens
         self.log(dict(event="handoff", phase=tools.phase, reason=reason, steps=steps))
         if reason in {"no_progress", "budget", "cost_guard", "api_error", "time", "incomplete"}:
             raise BugBotError(reason)
@@ -264,7 +265,7 @@ class Run:
         if not required:
             raise BugBotError("No executed tests")
         report, code, trace = self.reproduce(repo, slug, tree)
-        evidence = report+"\nRegression:\n"+code+"\nTraceback:\n"+trace
+        evidence = workspace_facts(self.cfg, tree, report, code)+"\n"+report+"\nRegression:\n"+code+"\nTraceback:\n"+trace
         self.fix(repo, tree, required, code, evidence, report)
 
     def fix(self, repo, tree, required, code, evidence, report):
