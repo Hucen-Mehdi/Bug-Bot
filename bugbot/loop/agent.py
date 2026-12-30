@@ -472,6 +472,11 @@ def run_turns(messages, log, paid, cost_cap, start, seconds_limit, *,
             log(dict(event="tool", step=step, phase=tools.phase, stop=stop, output=clip(output)))
             if stop:
                 return stop, step, tokens
+            if tools.phase == "reproducer" and step == 3 and not tools.probe:
+                output += ("\nNo probe yet. Write test_bugbot_issue.py with test_regression and run "
+                           "bb_verify now, or bb_skip 'reason' if no reliable standalone test is possible.")
+            if output.startswith("Rejected action: Send exactly one fenced bash"):
+                reply = "(invalid format discarded)"
             messages.extend([{"role": "assistant", "content": reply or "(empty)"},
                              {"role": "user", "content": clip(output)}])
             continue

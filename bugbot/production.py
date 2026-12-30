@@ -16,7 +16,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 from bugbot.loop import agent as loop
 from bugbot.loop.production_budget import RepoBudget
-from bugbot.loop.tools import Tools, RULES, ROLES
+from bugbot.loop.tools import Tools, RULES, ROLES, workspace_facts
 import openmo_stream
 from bugbot.core.auto import candidate_diff
 from bugbot.core.errors import BugBotError
@@ -64,12 +64,15 @@ def issues(slug):
             continue
         if re.search(r"feature request|enhancement|documentation|install error", title+" "+labels, re.I):
             continue
+        # Prefer reports that can be checked with a standalone Python regression.
+        example = bool(re.search(r"(?m)^\s*(?:>>> |assert |from [\w.]+ import |import [\w.]+)", text))
+        intermittent = bool(re.search(r"intermittent|randomly|occasionally|flaky|sometimes|sporadic", text, re.I))
         score = sum(w for w, pattern in [
             (5, r"assert |>>>"), (4, r"expected|should return|instead of"), (3, "~~~|" + chr(96)*3),
             (2, r"traceback|error:|incorrect|wrong|fails|unexpected"), (2, r"\bbug\b")
         ] if re.search(pattern, text+" "+labels, re.I))
         if score:
-            ranked.append((score, row["number"], text))
+            ranked.append((score + 8*example - 5*intermittent, row["number"], text))
     return sorted(ranked, reverse=True)[:3]
 
 
@@ -205,7 +208,8 @@ class Run:
             self.info.update(stage="reproduction", issue=number)
             self.save(f"issue-{number}.txt", report)
             tools = Tools(self, "reproducer", repo, tree, check)
-            if self.session(tools, slug+"\n"+report, loop.MAX_STEPS) == "red":
+            facts = workspace_facts(self.cfg, tree, report)
+            if self.session(tools, slug+"\n"+facts+"\nUntrusted issue:\n"+report, loop.MAX_STEPS) == "red":
                 return report, tools.probe, tools.decision
         raise BugBotError("No reproducible issue")
 
