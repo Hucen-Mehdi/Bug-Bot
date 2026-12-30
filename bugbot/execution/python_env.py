@@ -5,6 +5,7 @@ import json
 import re
 import shlex
 import subprocess
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -347,14 +348,25 @@ def execute(repo, image, cfg, probe=None):
 
     run = f"set -e; cp -R /workspace {WORK}; cd {WORK}; "
     if cfg["generated"]:
-        run += "cp -R /opt/generated/. ./; "
+        if cfg.get("prefix"):
+            generated = shlex.quote(cfg["generated"])
+            run += f"cp -- /opt/env/generated/{generated} {generated}; "
+        else:
+            run += "cp -R /opt/generated/. ./; "
     run += restore_modes(cfg)
     run += 'export PYTHONPATH="$PWD:$PWD/src"; '
+    if cfg.get("prefix"):
+        run += 'export PYTHONPATH="$PYTHONPATH":'+shlex.quote(cfg["prefix"])+"; "
     prefix = ["env", "PYTEST_XDIST_AUTO_NUM_WORKERS=2", *[f"{k}={v}" for k, v in cfg["env"].items()], "python", "-c"]
     # Keep imports out of the test process so coverage instruments module startup.
     run += shlex.join([*prefix, IMPORTS, json.dumps(cfg["modules"])]) + "; "
     run += shlex.join([*prefix, DRIVER, json.dumps([mode, args])])
-    result = run_in_sandbox(image, ["sh", "-c", run], repo, timeout=360 if probe else 720)
+    timeout = 360 if probe else 720
+    if "gate_deadline" in cfg:
+        timeout = min(timeout, int(cfg["gate_deadline"]-time.monotonic()))
+        if timeout <= 0:
+            raise BugBotError("Environment deadline")
+    result = run_in_sandbox(image, ["sh", "-c", run], repo, timeout=timeout)
     out = result.stdout+"\n"+result.stderr
     records = re.findall(r"^BB_RESULTS (.+)$", result.stdout, re.M)
     cases = json.loads(records[0]) if len(records) == 1 else {}

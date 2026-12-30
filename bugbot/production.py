@@ -20,7 +20,7 @@ import openmo_stream
 from bugbot.core.auto import candidate_diff
 from bugbot.core.errors import BugBotError
 from bugbot.core.patch_review import review_changes
-from bugbot.execution import python_env
+from bugbot.execution import environment_agent, python_env
 from bugbot.execution.sandbox import _ignored_entries, remove_prepared_image
 from bugbot.patches.edit import _is_test_path
 from bugbot.repository.manager import clone_repository
@@ -115,7 +115,7 @@ class Run:
         self.start = time.monotonic()
         self.image = UNPACKAGED_IMAGE
         self.tokens = self.calls = self.turns = 0
-        self.info = dict(solved=False, stage="checkout", issue="", passed=0)
+        self.info = dict(environment="deterministic", solved=False, stage="checkout", issue="", passed=0)
         self.pre_existing = {}
         self.money = loop.DeepSeekBudget(cap, self.log, transport or self.traced_request)
 
@@ -135,9 +135,11 @@ class Run:
 
     def session(self, tools, evidence, limit):
         # Only evidence is handed across roles. No previous chat or tool history.
-        messages = [dict(role="system", content=RULES+ROLES[tools.phase]),
+        messages = [dict(role="system", content=tools.prompt if tools.phase == "environment" else RULES+ROLES[tools.phase]),
                     dict(role="user", content=evidence)]
         remaining = loop.MAX_SECONDS - (time.monotonic() - self.start)
+        if tools.phase == "environment":
+            remaining = min(remaining, tools.deadline-time.monotonic())
         limit = min(limit, loop.MAX_STEPS-self.turns)
         if limit <= 0 or remaining <= 0:
             raise BugBotError("Run limit")
@@ -223,9 +225,15 @@ class Run:
         if executables is not None:
             self.cfg["executables"] = executables
         self.save("environment.json", json.dumps(self.cfg, indent=2))
-        if self.cfg["packaged"]:
-            self.image = python_env.install(repo, self.cfg, history=history, log=self.folder/"install.log")
-        rc, base, out = python_env.verify(repo, self.image, self.cfg, self.folder)
+        try:
+            if self.cfg["packaged"]:
+                self.image = python_env.install(repo, self.cfg, history=history, log=self.folder/"install.log")
+            rc, base, out = python_env.verify(repo, self.image, self.cfg, self.folder)
+        except (BugBotError, subprocess.SubprocessError) as exc:
+            if self.image != UNPACKAGED_IMAGE:
+                remove_prepared_image(self.image)
+                self.image = UNPACKAGED_IMAGE
+            rc, base, out = environment_agent.recover(self, repo, history, exc)
         tree = sources(repo)
         if not tree:
             raise BugBotError("No Python source")
