@@ -44,12 +44,14 @@ def test_docker_recovery(tmp_path, monkeypatch):
     (repo/"test_calc.py").write_bytes(b"from calc import twice\ndef test_pos(): assert twice(2)==4\n")
     monkeypatch.setattr(p, "issues", lambda slug: [(1, 23, "twice loses negative sign")])
     probe = "from calc import twice\ndef test_regression(): assert twice(-2)==-4"
-    bad = "EDIT calc.py 2 2\n    return -abs(n)*2"
-    read = "READ calc.py 1 2"
-    sequence = ["SEARCH twice", "PROBE\n"+probe, "TEST",
-                read, bad, "TEST", read, bad, "TEST",
-                read, "EDIT calc.py 2 2\n    return n*2", "TEST",
-                read, "ACCEPT consistent with both signs"]
+    bad = "sed -i 's/abs(n)/-abs(n)/' calc.py"
+    read = "cat calc.py"
+    fence = chr(96)*3
+    commands = ["grep twice calc.py", "cat > test_bugbot_issue.py <<'PY'\n"+probe+"\nPY", "bb_verify",
+                read, bad, "bb_verify", read, bad, "bb_verify",
+                read, "sed -i 's/abs(n)/n/' calc.py", "bb_verify",
+                "bb_inspect", "bb_accept 'consistent with both signs'"]
+    sequence = [fence+"bash\n"+cmd+"\n"+fence for cmd in commands]
     replies = iter(sequence)
     histories = []
     def fake(payload, timeout):

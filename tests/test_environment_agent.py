@@ -65,12 +65,12 @@ def test_offline_recovery(tmp_path, monkeypatch):
         wheel.writestr(dist+"WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
         wheel.writestr(dist+"RECORD", "missing_lib.py,,\n")
     commands = [
-        "bad format", "PYTHON 3.12",
+        "bad format", bash("bb_python 3.12"),
         bash('test ! -f .env && test ! -S /var/run/docker.sock && test -z "$TEST_SECRET"\n'
              'test ! -w /usr && mkdir -p "$PYTHONPATH" && echo ok >/opt/env/marker'),
-        "DONE", bash("echo wrong >/opt/env/marker; exit 1"),
+        bash("bb_verify"), bash("echo wrong >/opt/env/marker; exit 1"),
         bash("echo changed > test_calc.py"),
-        bash('grep ok /opt/env/marker; python -m pip install --no-index ./*.whl'), "DONE"]
+        bash('grep ok /opt/env/marker; python -m pip install --no-index ./*.whl'), bash("bb_verify")]
     replies = iter(commands)
 
     def fake(payload, timeout):

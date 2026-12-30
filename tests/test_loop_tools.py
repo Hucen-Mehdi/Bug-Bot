@@ -1,4 +1,6 @@
 """Offline production policy tests. No credentials or network."""
+import os
+
 import pytest
 
 from bugbot import production as p
@@ -20,23 +22,21 @@ def make(tmp_path, role, diff=b""):
 @pytest.mark.parametrize("phase", ["fixer", "reviewer", "reproducer"])
 def test_scoped_actions(tmp_path, phase):
     tools = make(tmp_path, phase)
-    for action in ["READ ../outside 1 1", "READ /etc/passwd 1 5", "RUN shell",
-                   "EDIT src.py 1 1\na=2", "EDIT test_src.py 1 1\npass", "ACCEPT ok"]:
+    for action in ("READ src.py 1 1", "TEST", "echo hi", "ACCEPT ok", block("a")+block("b")):
         assert tools.dispatch(action)[1].startswith("Rejected")
-    assert "a=1" in tools.dispatch("READ src.py 1 2")[1]
-    tools.dispatch("EDIT src.py 2 2\na=2")
-    expected = b"a=1\r\na=2\r\n" if phase == "fixer" else tools.source["src.py"]
-    assert tools.files["src.py"] == expected
-    assert tools.files["test_src.py"] == b"assert True\n"
-    assert tools.dispatch("EDIT src.py 2 2\na=3")[1].startswith("Rejected")
+    assert not tools.edited
 
 
-def test_review_must_inspect_changed_source(tmp_path):
+def block(script):
+    return chr(96)*3+"bash\n"+script+"\n"+chr(96)*3
+
+
+def test_review_must_inspect_changed_source(tmp_path, monkeypatch):
     tools = make(tmp_path, "reviewer", b"+++ b/src.py\n")
-    tools.dispatch("READ test_src.py 1 1")
-    assert tools.dispatch("ACCEPT ok")[0] is None
-    tools.dispatch("READ src.py 1 2")
-    assert tools.dispatch("ACCEPT ok")[0] == "accept"
+    monkeypatch.setattr(tools, "shell", lambda cmd: (0, "", {}, cmd))
+    assert tools.dispatch(block("accept\nok"))[0] is None
+    assert "a=1" in tools.dispatch(block("inspect"))[1]
+    assert tools.dispatch(block("accept\nok"))[0] == "accept"
 
 
 def test_review_rejection_never_exports(tmp_path, monkeypatch):
@@ -48,12 +48,13 @@ def test_review_rejection_never_exports(tmp_path, monkeypatch):
     monkeypatch.setattr(run, "verify_candidate", lambda *_: (1, ""))
     def session(tools, evidence, limit):
         if tools.phase == "reviewer":
-            return tools.dispatch("REJECT unrelated change")[0]
+            tools.decision = "unrelated change"
+            return "reject"
         if "unrelated change" in evidence:
             return "skip"
-        tools.dispatch("READ a.py 1 1")
-        tools.dispatch("EDIT a.py 1 1\na=2")
-        return tools.dispatch("TEST")[0]
+        tools.files["a.py"] = b"a=2\n"
+        tools.edited = True
+        return tools.check(tools)[0]
     monkeypatch.setattr(run, "session", session)
     run.fix(repo, tree, {"test_one"}, "", "report", "report")
     assert not run.info["solved"] and not (tmp_path/"verified.diff").exists()
@@ -86,19 +87,6 @@ def test_global_step_limit(tmp_path):
         tools.run.session(tools, "test", 6)
 
 
-def test_plain_xml_and_dsml_read_same_range(tmp_path):
-    tools = make(tmp_path, "reviewer")
-    xml = ('<invoke name="READ"><parameter name="path">src.py</parameter>'
-           '<parameter name="start">1</parameter><parameter name="end">2</parameter></invoke>')
-    wrapped = "<tool_calls>"+xml+"</tool_calls>"
-    dsml = wrapped.replace("<", "<\uff5cDSML\uff5c").replace("<\uff5cDSML\uff5c/", "</\uff5cDSML\uff5c")
-    expected = tools.dispatch("READ src.py 1 2")
-    assert "a=1" in expected[1]
-    for reply in [xml, wrapped, dsml, "<thinking> </thinking>\nREAD src.py 1 2"]:
-        assert tools.dispatch(reply) == expected
-    assert tools.dispatch('<list path="."></list>') == tools.dispatch("LIST .")
-
-
 @pytest.mark.parametrize("bad", [
     "<tool_calls><list/><list/></tool_calls>", "<!DOCTYPE x><list/>",
     '<invoke name="LIST"><parameter name="path">.</parameter><parameter name="path">.</parameter></invoke>',
@@ -113,22 +101,34 @@ def test_markup_cannot_bypass_dispatch(tmp_path, bad):
     assert not tools.edited
 
 
-def test_read_pages_without_granting_unseen_edits(tmp_path):
+@pytest.mark.parametrize("name", ["test_src.py", "tests/a.py", ".github/workflows/build.yml",
+                                  "setup.py", "pyproject.toml", "config.py", "ci/check.py", "../src.py"])
+def test_atomic_rejection(tmp_path, monkeypatch, name):
     tools = make(tmp_path, "fixer")
-    tools.files["src.py"] = b"a=1\n"*210
-    text = tools.dispatch("READ src.py 1 220")[1]
-    assert "150: a=1" in text and "151: a=1" not in text
-    assert "151" in text
-    assert tools.dispatch("EDIT src.py 151 151\na=2")[1].startswith("Rejected")
-    assert tools.dispatch("READ src.py 151 210")[1].startswith("151: a=1")
-    assert tools.dispatch("EDIT src.py 151 151\na=2")[1].startswith("Staged")
+    tools.source[name] = b"original"
+    monkeypatch.setattr(tools, "shell", lambda _: (0, "", {"src.py":"eA==", name:"eA=="}, ""))
+    assert "Protected" in tools.dispatch(block("echo x"))[1]
+    assert not tools.edited and tools.files["src.py"] == b"a=1\r\na=1\r\n"
 
 
-def test_self_closing_parameter_and_ambiguous_edit(tmp_path):
-    tools = make(tmp_path, "fixer")
-    xml = ('<invoke name="READ"><parameter name="path" string="src.py"/>'
-           '<parameter name="start" string="1"/><parameter name="end" string="2"/></invoke>')
-    assert tools.dispatch(xml)[1].startswith("1: a=1")
-    assert tools.dispatch("SEARCH a\nSEARCH b")[1].startswith("Rejected")
-    assert tools.dispatch('<invoke name="EDIT"><parameter name="replacement" string="unfinished')[1].startswith("Rejected")
-    assert not tools.edited
+@pytest.mark.skipif(not os.getenv("BB_DOCKER_TEST"), reason="local Docker required")
+def test_real_shell_isolation_and_protected_files(tmp_path):
+    repo = tmp_path/"repo"
+    repo.mkdir()
+    (repo/"src.py").write_bytes(b"x=1\n")
+    (repo/"test_src.py").write_text("assert True")
+    (repo/"pyproject.toml").write_text("[project]")
+    (repo/".github").mkdir()
+    (repo/".github"/"ci.yml").write_text("steps: []")
+    run = p.Run(tmp_path, .2, lambda *_: pytest.fail())
+    tree = p.sources(repo)
+    fixer = p.Tools(run, "fixer", repo, tree, lambda _: pytest.fail())
+    for path in ["test_src.py", "pyproject.toml", ".github/ci.yml"]:
+        result = fixer.dispatch(block("echo x=2 >src.py; echo bad >"+path))
+        assert "Protected" in result[1] and not fixer.edited
+    assert "Staged" in fixer.dispatch(block("echo x=3 >src.py"))[1]
+    assert "x=3" in fixer.dispatch(block("cat src.py"))[1]
+    reviewer = p.Tools(run, "reviewer", repo, tree, lambda _: pytest.fail())
+    assert "x=1" in reviewer.dispatch(block("cat src.py"))[1]
+    assert "Protected" in reviewer.dispatch(block("echo bad >src.py"))[1]
+    assert (repo/"src.py").read_bytes() == b"x=1\n"
