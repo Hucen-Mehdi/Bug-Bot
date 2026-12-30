@@ -27,7 +27,8 @@ with imports and def test_regression(): using assert or pytest.raises, no mocks,
 Use one focused source lookup, then write the smallest observable failing example and run bb_verify in the same block.
 If a report lacks a deterministic standalone example use bb_skip with a reason. Do not simulate the failure.""",
     "fixer": """Read source, then fix the root cause generally in existing Python source.
-Tests, CI and configuration are protected. Run bb_verify for independent regression and suite checks.
+Tests, CI and configuration are protected. End your edit block with bb_verify.
+The controller runs the regression and suite in fresh containers. Do not run the full suite in the edit block.
 After rollback use the rejection evidence and a different hypothesis.""",
     "reviewer": """Independently review the verified diff and regression. No edits.
 Run bb_inspect for changed source. Check expectations, side effects, hardcoding and bypasses.

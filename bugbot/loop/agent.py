@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 from openmo_stream import RequestRejected
 
 from .budget import DeepSeekBudget as Ledger, allocate_cap, deepseek_rates, output_allowance
+from .actions import action_content
 from .context import FIX, INVESTIGATE, REMINDER, clip, compact_fixer
 from .scoring import (
     plain_report,
@@ -458,6 +459,11 @@ def run_turns(messages, log, paid, cost_cap, start, seconds_limit, *,
         if tools is not None:
             if time.time()-start >= seconds_limit:
                 return "time", step, tokens
+            if tools.phase != "environment":
+                cleaned = action_content(reply)
+                if cleaned != reply:
+                    log(dict(event="reasoning_prefix_removed", phase=tools.phase, step=step))
+                    reply = cleaned
             stop, output = tools.dispatch(reply)
             if time.time()-start >= seconds_limit:
                 return "time", step, tokens
