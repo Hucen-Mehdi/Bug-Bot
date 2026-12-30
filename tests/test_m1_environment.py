@@ -125,3 +125,44 @@ def test_pytest_all_extras_preserves_test_group_and_skips_benchmark(tmp_path):
     assert set(cfg["extras"]) == {"formats", "fast"}
     assert "hypothesis" in cfg["deps"]
     assert "bench/" not in cfg["targets"]
+
+
+def test_timeout_is_not_collection_or_proof(tmp_path, monkeypatch):
+    limits = []
+
+    def timeout(image, command, repo, timeout):
+        limits.append(timeout)
+        return SimpleNamespace(return_code=124, stdout="BB_IMPORTS_OK\n[100%]", stderr="")
+
+    monkeypatch.setattr(env, "run_in_sandbox", timeout)
+    cfg = env.plan(tmp_path)
+    suite = env.execute(tmp_path, "fake", cfg)
+    target = env.execute(tmp_path, "fake", cfg, "test_probe.py")
+    assert limits == [720, 360]
+    assert env.gate(suite, target) == "timeout"
+    assert not env.consistent_exit(124, {"a": "PASSED"})
+
+
+def test_build_isolation_inherits_bounded_pip_settings(tmp_path, monkeypatch):
+    (tmp_path/"pyproject.toml").write_text('[project]\nname="demo"\n')
+    monkeypatch.setattr(env, "prepare_image", lambda base, command, tag, **kw: command)
+    command = env.install(tmp_path, env.plan(tmp_path))
+    assert "PIP_DEFAULT_TIMEOUT=90" in command
+    assert "PIP_RETRIES=0" in command
+
+
+def test_uv_lock_constrains_without_installing_unrelated_packages(tmp_path, monkeypatch):
+    (tmp_path/"pyproject.toml").write_text('[project]\nname="demo"\n')
+    (tmp_path/"uv.lock").write_text('version=1\n' + "".join(
+        f'[[package]]\nname="{name}"\nversion="{version}"\nsource={{{kind}="ignored"}}\n'
+        for name, version, kind in [
+            ("util", "1.3", "registry"), ("only_dev", "2", "registry"),
+            ("ambig", "1", "registry"), ("ambig", "2", "registry"),
+            ("demo", "1", "editable"), ("other", "1", "git"),
+            ("bad", "1 --index-url", "registry")]))
+    cfg = env.plan(tmp_path)
+    monkeypatch.setattr(env, "prepare_image", lambda base, cmd, tag, **kw: (cmd, kw))
+    cmd, kwargs = env.install(tmp_path, cfg)
+    assert kwargs["constraints"] == ["only-dev==2", "util==1.3"]
+    assert "--constraint /tmp/bb-constraints.txt" in cmd
+    assert "only-dev" not in cmd and "ignored" not in cmd

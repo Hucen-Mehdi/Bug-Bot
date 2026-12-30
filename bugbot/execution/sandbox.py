@@ -170,7 +170,8 @@ def _install_attempt(command, timeout, log_path, attempt):
 
 def prepare_image(base_image: str, prepare_command: str, tag: str, *,
                   repository: Path | None = None, timeout: int = 600,
-                  history: Path | None = None, install_log: Path | None = None) -> str:
+                  history: Path | None = None, install_log: Path | None = None,
+                  constraints: list[str] | None = None) -> str:
     """Install dependencies using a disposable copy of the parent source."""
     name = "bugbot-prepare-" + uuid4().hex
     with tempfile.TemporaryDirectory(prefix="bugbot-prepare-") as temp:
@@ -183,6 +184,10 @@ def prepare_image(base_image: str, prepare_command: str, tag: str, *,
             readonly = ",readonly" if history is not None or install_log is not None else ""
             mount = ["--mount", f"type=bind,src={copy},dst=/workspace{readonly}",
                      "--workdir", "/workspace"]
+        if constraints:
+            pins = Path(temp)/"constraints.txt"
+            pins.write_bytes(("\n".join(constraints)+"\n").encode())
+            mount.extend(["--mount", f"type=bind,src={pins},dst=/tmp/bb-constraints.txt,readonly"])
         try:
             command = ["docker", "run", "--name", name, "--cap-drop", "ALL",
                  *(["--network", "none", "--pull=never"] if os.getenv("BUGBOT_OFFLINE_SETUP") == "1" else []),

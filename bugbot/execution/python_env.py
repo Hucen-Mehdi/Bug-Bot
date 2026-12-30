@@ -30,6 +30,24 @@ def metadata(repo):
             "submodules": git("submodule", "status", "--recursive")}
 
 
+def registry_constraints(text):
+    """Pin only unambiguous registry versions. Never use URLs from a lockfile."""
+    if not text:
+        return []
+    lock = tomllib.loads(text)
+    if lock.get("version") != 1:
+        return []
+    versions = {}
+    for item in lock.get("package", []):
+        name = re.sub(r"[-_.]+", "-", item.get("name", "").lower())
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+            continue
+        version = item.get("version", "") if "registry" in item.get("source", {}) else ""
+        versions.setdefault(name, set()).add(version)
+    return [f"{name}=={v}" for name, values in sorted(versions.items()) if len(values) == 1
+            for v in values if re.fullmatch(r"[0-9][a-zA-Z0-9.+!_-]*", v)]
+
+
 def plan(repo, description=""):
     def read(name):
         path = repo/name
@@ -210,7 +228,7 @@ def plan(repo, description=""):
             for flag in re.findall(r"\b(DISABLE_[A-Z_]+)=1\s+python\S*\s+setup.py\s+bdist_wheel", read(source)):
                 if re.search(r"""os\.environ\.get\(['"]"""+flag+r"""['"]\)\s*==\s*['"]1['"]""", setup):
                     build_env[flag] = source
-    return dict(deps=deps, extras=extras, requirements=requirements, env=env, runner=runner,
+    return dict(uv_constraints=registry_constraints(read("uv.lock")), deps=deps, extras=extras, requirements=requirements, env=env, runner=runner,
                 origin=origin, selected=command, targets=targets, modules=modules, choices=choices,
                 build_env=build_env, generated=generated, packaged=packaged, base=BASE)
 
@@ -233,14 +251,18 @@ def install(repo, cfg, *, history=None, log=None):
     if history is not None:
         ensure_base()
         cmd += restore_modes(cfg)+"git read-tree HEAD; git describe --tags --always; "
+    pins = cfg.get("uv_constraints")
+    if pins:
+        # Pass only constraints, so unrelated dev packages are never installed.
+        args.extend(["--constraint", "/tmp/bb-constraints.txt"])
     args.extend(["--retries", "0"])
-    cmd += shlex.join(["env", *[key+"=1" for key in cfg["build_env"]], *args])
+    cmd += shlex.join(["env", "PIP_DEFAULT_TIMEOUT=90", "PIP_RETRIES=0", *[key+"=1" for key in cfg["build_env"]], *args])
     if cfg["generated"]:
         cmd += "; mkdir /opt/generated; cp --parents "+shlex.quote(cfg["generated"])+" /opt/generated/"
     if history is not None:
         cmd += "; rm -rf -- .git"
     return prepare_image(BASE, cmd, "bb-python-"+uuid4().hex, repository=repo, timeout=1200,
-                         history=history, install_log=log)
+                         history=history, install_log=log, constraints=pins)
 
 
 
@@ -332,7 +354,7 @@ def execute(repo, image, cfg, probe=None):
     # Keep imports out of the test process so coverage instruments module startup.
     run += shlex.join([*prefix, IMPORTS, json.dumps(cfg["modules"])]) + "; "
     run += shlex.join([*prefix, DRIVER, json.dumps([mode, args])])
-    result = run_in_sandbox(image, ["sh", "-c", run], repo, timeout=360)
+    result = run_in_sandbox(image, ["sh", "-c", run], repo, timeout=360 if probe else 720)
     out = result.stdout+"\n"+result.stderr
     records = re.findall(r"^BB_RESULTS (.+)$", result.stdout, re.M)
     cases = json.loads(records[0]) if len(records) == 1 else {}
@@ -349,6 +371,8 @@ def consistent_exit(rc, cases):
 
 def gate(first, second):
     for rc, cases, out in (first, second):
+        if rc == 124:
+            return "timeout"
         if "BB_IMPORTS_OK" not in out.splitlines():
             return "imports"
         if not cases:
