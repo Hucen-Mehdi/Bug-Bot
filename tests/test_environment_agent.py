@@ -116,6 +116,7 @@ def test_only_after_deterministic_failure(tmp_path, monkeypatch, fails):
     monkeypatch.setattr(agent, "recover", recover)
     def stop(*_):
         raise BugBotError("at reproducer")
+    monkeypatch.setattr(run, "eligible", lambda: iter([(1, 23, "fake issue")]))
     monkeypatch.setattr(run, "reproduce", stop)
     with pytest.raises(BugBotError, match="at reproducer"):
         run.repair(repo, "org/calc")

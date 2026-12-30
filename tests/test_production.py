@@ -42,6 +42,7 @@ def test_docker_recovery(tmp_path, monkeypatch):
     src = "def twice(n):\n    return abs(n)*2\n"
     (repo/"calc.py").write_bytes(src.encode())
     (repo/"test_calc.py").write_bytes(b"from calc import twice\ndef test_pos(): assert twice(2)==4\n")
+    monkeypatch.setattr(p.issue_gate, "blocked", lambda *_: "")
     monkeypatch.setattr(p, "issues", lambda slug: [(1, 23, "twice loses negative sign")])
     probe = "from calc import twice\ndef test_regression(): assert twice(-2)==-4"
     bad = "sed -i 's/abs(n)/-abs(n)/' calc.py"

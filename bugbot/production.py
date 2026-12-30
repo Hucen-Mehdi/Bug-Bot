@@ -2,6 +2,7 @@
 import ast
 import csv
 import difflib
+import itertools
 import json
 import math
 import os
@@ -19,6 +20,7 @@ from bugbot.loop import agent as loop
 from bugbot.loop.production_budget import RepoBudget
 from bugbot.loop.tools import Tools, RULES, ROLES, workspace_facts
 import openmo_stream
+from bugbot import issue_gate
 from bugbot.core.auto import candidate_diff
 from bugbot.core.errors import BugBotError
 from bugbot.core.patch_review import review_changes
@@ -39,7 +41,7 @@ def fetch(url, key=None):
         if not re.fullmatch(r"[\w.-]+", key):
             raise ValueError("Invalid key format")
         config = 'header = "Authorization: Bearer ' + key + '"\n'
-    p = subprocess.run(["curl", "-q", "-fsS", "--max-time", "20", "--config", "-", url],
+    p = subprocess.run(["curl", "-q", "-fsS", "--compressed", "--max-time", "20", "--config", "-", url],
                        input=config.encode(), capture_output=True, timeout=23, check=True)
     return json.loads(p.stdout)
 
@@ -74,7 +76,7 @@ def issues(slug):
         ] if re.search(pattern, text+" "+labels, re.I))
         if score:
             ranked.append((score + 8*example - 5*intermittent, row["number"], text))
-    return sorted(ranked, reverse=True)[:3]
+    return sorted(ranked, reverse=True)
 
 
 def sources(repo):
@@ -123,9 +125,31 @@ class Run:
         self.info = dict(environment="deterministic", solved=False, stage="checkout", issue="", passed=0)
         self.pre_existing = {}
         self.review_checks = []
-        self.money = loop.DeepSeekBudget(cap, self.log, transport or self.traced_request)
+        self.slug = None
+        self.deterministic_only = False
+        self.transport = transport or self.traced_request
+        self.money = loop.DeepSeekBudget(cap, self.log, self.checked_request)
         self.budget = RepoBudget(self.start, self.money.cap, loop.MAX_STEPS)
         self.phase = "environment"
+
+    def eligible(self):
+        for item in issues(self.slug):
+            reason = issue_gate.blocked(self.slug, item[1])
+            if reason:
+                self.log(dict(event="skip_issue", issue=item[1], reason=reason))
+                continue
+            yield item
+
+    def checked_request(self, body, timeout):
+        if self.slug:
+            number = self.info["issue"]
+            reason = issue_gate.blocked(self.slug, number)
+            if reason:
+                self.info["stage"] = "issue eligibility"
+                self.log(dict(event="skip_issue", issue=number, reason=reason))
+                raise BugBotError(f"Skipped #{number}: {reason}")
+        self.calls += 1
+        return self.transport(body, timeout)
 
     def traced_request(self, body, timeout):
         def save_trace(name, raw):
@@ -135,8 +159,6 @@ class Run:
     def log(self, event):
         if event.get("event") == "usage":
             self.tokens += event["usage"]["total_tokens"]
-        if event.get("event") == "request":
-            self.calls += 1
         with (self.folder/"events.jsonl").open("a", encoding="utf8") as f:
             print(json.dumps(event), file=f)
 
@@ -207,7 +229,7 @@ class Run:
                 target.unlink()
 
         self.budget.seconds("reproducer", 30)
-        for _, number, report in issues(slug):
+        for _, number, report in self.candidates:
             self.info.update(stage="reproduction", issue=number)
             self.save(f"issue-{number}.txt", report)
             tools = Tools(self, "reproducer", repo, tree, check)
@@ -276,6 +298,14 @@ class Run:
 
 
     def repair(self, repo, slug, description="", executables=None, history=None):
+        self.info["stage"] = "issue eligibility"
+        self.slug = slug
+        candidates = itertools.islice(self.eligible(), 3)
+        first = next(candidates, None)
+        if first is None:
+            raise BugBotError("No confirmed available issue")
+        self.candidates = itertools.chain([first], candidates)
+        self.info["issue"] = first[1]
         self.info["stage"] = "preflight"
         self.cfg = python_env.plan(repo, description)
         if executables is not None:
@@ -287,6 +317,8 @@ class Run:
                 self.image = python_env.install(repo, cfg, history=history, log=self.folder/"install.log")
             rc, base, out = python_env.verify(repo, self.image, cfg, self.folder)
         except (BugBotError, subprocess.SubprocessError) as exc:
+            if self.deterministic_only:
+                raise
             if self.image != UNPACKAGED_IMAGE:
                 remove_prepared_image(self.image)
                 self.image = UNPACKAGED_IMAGE
@@ -404,7 +436,7 @@ class Run:
             return
 
 
-def batch(urls, *, total_cap=None, per_repo=.20):
+def batch(urls, *, total_cap=None, per_repo=.20, stop_on_first=False, deterministic_only=False):
     if not 0 < per_repo <= .20 or (total_cap is not None and not 0 < total_cap <= .20*len(urls)):
         raise ValueError("Invalid production budget")
     if not urls or any(not re.fullmatch(r"https://github\.com/[\w-]+/[\w-][\w.-]*", u) for u in urls):
@@ -426,6 +458,7 @@ def batch(urls, *, total_cap=None, per_repo=.20):
             print("Balance exhausted", flush=True)
             break
         run = Run(folder, cap)
+        run.deterministic_only = deterministic_only
         print(i, url, flush=True)
         run.info.update(baseline_failures="", cap=run.money.cap/1e9, url=url, commit="", error="")
         try:
@@ -463,6 +496,8 @@ def batch(urls, *, total_cap=None, per_repo=.20):
                 writer.writeheader()
             writer.writerow(run.info)
         print(run.info, flush=True)
+        if stop_on_first and run.info["solved"]:
+            break
 
 
 if __name__ == "__main__":
