@@ -1,6 +1,7 @@
 """Autonomous Python issue repair. Run python -m bugbot.production URL [URL ...]."""
 import ast
 import csv
+import difflib
 import json
 import math
 import os
@@ -121,6 +122,7 @@ class Run:
         self.tokens = self.calls = self.turns = 0
         self.info = dict(environment="deterministic", solved=False, stage="checkout", issue="", passed=0)
         self.pre_existing = {}
+        self.review_checks = []
         self.money = loop.DeepSeekBudget(cap, self.log, transport or self.traced_request)
         self.budget = RepoBudget(self.start, self.money.cap, loop.MAX_STEPS)
         self.phase = "environment"
@@ -214,6 +216,37 @@ class Run:
                 return report, tools.probe, tools.decision
         raise BugBotError("No reproducible issue")
 
+    def run_review_test(self, repo, code, label):
+        target = repo/TEST
+        with target.open("xb") as f:
+            f.write(code.encode())
+        try:
+            return self.test(repo, label, True)
+        finally:
+            target.unlink()
+
+    def confirm_rejection(self, original, candidate, tools, reason):
+        code = regression(tools.probe)
+        key = TEST+"::test_regression"
+        signature = None
+        for n in range(2):
+            base = f"counterexample-{self.calls}-{n}"
+            rc, states, output = self.run_review_test(original, code, base+"-original")
+            if rc != 0 or states != {key: "PASSED"}:
+                return None, "Counterexample must pass on the original. "+failure(output)
+            rc, states, output = self.run_review_test(candidate, code, base+"-candidate")
+            sig = re.findall(r"^E +(.+)", output, re.M)
+            if (rc != 1 or states != {key: "FAILED"} or not sig or
+                    re.search(r"(ImportError|ModuleNotFoundError|PermissionError|ConnectionError):", output)):
+                return None, "Counterexample must fail on the candidate. "+failure(output)
+            if signature is not None and sig != signature:
+                return None, "Unstable counterexample. Provide a deterministic test."
+            signature = sig
+        self.review_checks.append((code, failure(output)))
+        self.save(f"required-review-{len(self.review_checks)}.py", code)
+        tools.decision = reason
+        return "reject", reason
+
     def verify_candidate(self, work, code, required, label):
         if self.pre_existing and (not code or TEST+"::test_regression" in self.pre_existing):
             return 0, "An independent new regression test is required"
@@ -226,6 +259,10 @@ class Run:
                 (work/TEST).unlink()
             if status or cases != {TEST+"::test_regression": "PASSED"}:
                 return 0, failure(output) or "Regression test failed"
+        for i, (required_code, _) in enumerate(self.review_checks, 1):
+            status, cases, output = self.run_review_test(work, required_code, f"required-{i}-{label}")
+            if status or cases != {TEST+"::test_regression": "PASSED"}:
+                return 0, f"Required review check {i} failed. "+failure(output)
         self.info["stage"] = "suite"
         status, cases, output = self.test(work, "suite-"+label)
         lost = required - {k for k, v in cases.items() if v == "PASSED"}
@@ -272,6 +309,8 @@ class Run:
         seen = set()
         feedback = ""
         candidate = None
+        seed = None
+        read_files = set()
 
         def check(tools):
             nonlocal candidate
@@ -282,7 +321,7 @@ class Run:
             diff = checked_diff(tree, current, required | {TEST+"::test_regression"})
             if diff in seen:
                 tools.reset()
-                return None, "Duplicate rejected diff. Rolled back. Use a different hypothesis."
+                return None, "Duplicate rejected diff. Reverted to starting state. Use a different hypothesis."
             seen.add(diff)
             n = len(seen)
             (self.folder/f"attempt-{n}.diff").write_bytes(diff)
@@ -300,12 +339,16 @@ class Run:
             tools.reset()
             self.save(f"rejection-{n}.txt", error)
             return ("rejected" if n >= 3 else None), (
-                "Full suite: rejected. Rolled back to original. Use a distinct hypothesis.\n"
+                "Full suite: rejected. Rolled back to starting state. Use a distinct hypothesis.\n"
                 +loop.clip(diff.decode(), 1800)+"\n"+error)
 
         while len(seen) < 3:
             self.info["stage"] = "fixer"
             fixer = Tools(self, "fixer", repo, tree, check)
+            if seed is not None:
+                fixer.seed = seed
+                fixer.reset()
+                fixer.read_files.update(read_files)
             if self.session(fixer, evidence+"\n"+feedback, 20) != "green":
                 return
             work, current, diff, count = candidate
@@ -316,13 +359,39 @@ class Run:
                 self.info["stage"] = "review"
                 if error:
                     tools.decision = error
-                    return "reject", error
+                    return "verification_failed", error
                 return None, f"{passed} passed"
 
             reviewer = Tools(self, "reviewer", work, current, recheck, diff)
+            checked_before = len(self.review_checks)
+            reviewer.validate_rejection = lambda tools, reason: self.confirm_rejection(repo, work, tools, reason)
             reason = self.session(reviewer, evidence+"\nVerified diff:\n"+diff.decode(), 8)
             if reason == "reject":
-                feedback = "Rejected diff:\n"+diff.decode()+"\nReview: "+reviewer.decision
+                if len(self.review_checks) != checked_before+1:
+                    self.log(dict(event="unconfirmed_review"))
+                    return
+                seed = current
+                read_files.update(fixer.read_files)
+                read_files.update(name for name in current if current[name] != tree[name])
+                snippets = []
+                for name in sorted(read_files, key=lambda k: (current[k] == tree[k], k)):
+                    text = current[name].decode(errors="replace")
+                    if current[name] != tree[name]:
+                        lines = text.splitlines()
+                        changes = difflib.SequenceMatcher(None, tree[name].splitlines(), current[name].splitlines(), autojunk=False)
+                        sections = ["\n".join(lines[max(0,a-8):b+8]) for op,_,_,a,b in changes.get_opcodes() if op != "equal"]
+                        text = "\n...\n".join(sections)
+                    snippets.append(name+"\n"+loop.clip(text, 2000))
+                    if sum(map(len,snippets)) >= 5500:
+                        break
+                feedback = ("Continue directly from the rejected change already present in your working copy. "
+                            "Preserve the original regression and every required check. Edit and run bb_verify.\n"
+                            "Review: "+reviewer.decision+"\nRequired checks with confirmed failures:\n"+
+                            "\n".join(test+"\n"+trace for test,trace in self.review_checks)+
+                            "\nRejected diff:\n"+loop.clip(diff.decode(), 2500)+
+                            "\nFiles already read: "+", ".join(sorted(read_files))+
+                            "\nCurrent contents (excerpts):\n"+"\n".join(snippets))
+                self.save(f"repair-feedback-{len(self.review_checks)}.txt", feedback)
                 continue
             if reason != "accept":
                 return

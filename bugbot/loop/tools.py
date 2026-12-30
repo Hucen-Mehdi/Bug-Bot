@@ -33,7 +33,10 @@ The controller runs the regression and suite in fresh containers. Do not run the
 After rollback use the rejection evidence and a different hypothesis.""",
     "reviewer": """Independently review the verified diff and regression. No edits.
 Run bb_inspect for changed source. Check expectations, side effects, hardcoding and bypasses.
-Use bb_verify to rerun checks. Finish with bb_accept 'reason' or bb_reject 'reason'.""",
+Use bb_verify to rerun checks. Finish with bb_accept 'reason' if correct. To reject, in ONE block write test_bugbot_issue.py
+with imports and def test_regression(): using a behavioral assertion, then bb_reject 'reason'.
+This temporary counterexample must pass on the original and fail on the candidate twice.
+If unsure, investigate or bb_skip. Never change existing files.""",
 }
 
 # Shell output goes to a separate bounded file. Never extract a container archive on the host.
@@ -170,10 +173,13 @@ class Tools:
         self.inspected = False
         self.probe = self.decision = ""
         self.seen = set()
+        self.read_files = set()
+        self.seed = None
+        self.validate_rejection = None
         self.reset()
 
     def reset(self):
-        self.files = dict(self.source)
+        self.files = dict(self.seed if self.seed is not None else self.source)
         self.edited = False
 
     def current(self):
@@ -186,17 +192,18 @@ class Tools:
             for name, data in self.files.items():
                 if data != self.source[name]:
                     (work/name).write_bytes(data)
-            if self.probe:
+            if self.probe and self.phase == "reproducer":
                 (work/PROBE).write_bytes(self.probe.encode())
             cfg = getattr(self.run, "cfg", {})
             settings = {key: cfg.get(key) or "" for key in ("prefix", "generated")}
             settings["executables"] = cfg.get("executables", [])
-            settings["observe"] = self.evidence is not None
+            settings["observe"] = self.evidence is not None or self.can_edit_source
             result = run_in_sandbox(self.run.image, ["python", "-IS", "-c", DRIVER, script,
                                     json.dumps(settings)], work, timeout=self.run.budget.seconds(self.phase, 90))
         if result.return_code:
             raise ValueError("Shell timed out" if result.timed_out else result.stderr[-800:])
         rc, output, changes, intent, reads = json.loads(result.stdout)
+        self.read_files.update(name for name in reads if name in self.source)
         if self.evidence is not None:
             for name in reads:
                 self.evidence.observe("file", name)
@@ -222,10 +229,15 @@ class Tools:
                 raise ValueError("Invalid role action or missing reason")
             staged = {}
             for name, encoded in changes.items():
-                if not ((self.phase == "reproducer" and name == PROBE)
+                if not (((self.phase == "reproducer" or action == "reject") and name == PROBE)
                         or (self.can_edit_source and name in self.source and editable(name))):
                     raise ValueError("Protected path: "+name)
                 staged[name] = base64.b64decode(encoded, validate=True)
+            if action == "reject":
+                if PROBE not in staged or not self.validate_rejection:
+                    raise ValueError("Write test_bugbot_issue.py and call bb_reject in the same block.")
+                self.probe = staged[PROBE].decode()
+                return self.validate_rejection(self, reason)
             if self.phase == "reproducer" and staged:
                 self.probe = staged[PROBE].decode()
                 self.evidence.observe("test", self.probe)
