@@ -1,6 +1,7 @@
 """Docker-based isolation for untrusted repository tests."""
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -125,8 +126,51 @@ def remove_prepared_image(tag: str) -> None:
         pass
 
 
+def export_history(source: Path, dest: Path):
+    """Rebuild a disposable Git database with no working files or local settings."""
+    def git(root, *args, data=None):
+        return subprocess.run(["git", "--no-replace-objects", "-C", str(root), *args],
+                              check=True, input=data, capture_output=True, timeout=120).stdout
+
+    head = git(source, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    tags = git(source, "for-each-ref", "--format=%(refname) %(objectname)", "refs/tags")
+    objects = git(source, "rev-list", "--objects", "--no-object-names",
+                  "--filter=blob:none", "HEAD", "--tags")
+    git(dest, "init", "-q", "--template=")
+    db = dest/".git"
+    git(source, "pack-objects", str((db/"objects/pack/pack").resolve()), data=objects)
+    if tags:
+        git(dest, "update-ref", "--stdin",
+            data=b"".join(b"create "+line+b"\n" for line in tags.splitlines()))
+    (db/"HEAD").write_bytes(head+b"\n")
+    # Never copy the host's generated config, reflog or hooks into Docker.
+    (db/"config").unlink(missing_ok=True)
+    shutil.rmtree(db/"logs", ignore_errors=True)
+
+
+_NETWORK = re.compile(
+    r"ReadTimeout|ConnectTimeout|ConnectionError|connection (?:reset|aborted|refused)|"
+    r"temporary failure in name resolution|network is unreachable|read timed out|"
+    r"incompleteRead|(?:HTTP|status code|response error)[: /\d.]*5\d\d", re.I)
+
+
+def _install_attempt(command, timeout, log_path, attempt):
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=timeout)
+        output = result.stdout + b"\n" + result.stderr
+    except subprocess.TimeoutExpired as exc:
+        output = (exc.stdout or b"") + b"\n" + (exc.stderr or b"")
+        raise
+    finally:
+        if log_path is not None and "output" in locals():
+            with log_path.open("ab") as f:
+                f.write(f"\n--- install attempt {attempt} ---\n".encode()+output)
+    return result.returncode, output.decode("utf8", "replace")
+
+
 def prepare_image(base_image: str, prepare_command: str, tag: str, *,
-                  repository: Path | None = None, timeout: int = 600) -> str:
+                  repository: Path | None = None, timeout: int = 600,
+                  history: Path | None = None, install_log: Path | None = None) -> str:
     """Install dependencies using a disposable copy of the parent source."""
     name = "bugbot-prepare-" + uuid4().hex
     with tempfile.TemporaryDirectory(prefix="bugbot-prepare-") as temp:
@@ -134,18 +178,26 @@ def prepare_image(base_image: str, prepare_command: str, tag: str, *,
         if repository is not None:
             copy = Path(temp) / "repo"
             shutil.copytree(repository, copy, ignore=_ignored_entries, symlinks=True)
-            mount = ["--mount", f"type=bind,src={copy},dst=/workspace",
+            if history is not None:
+                export_history(history, copy)
+            readonly = ",readonly" if history is not None or install_log is not None else ""
+            mount = ["--mount", f"type=bind,src={copy},dst=/workspace{readonly}",
                      "--workdir", "/workspace"]
         try:
-            run = subprocess.run(
-                ["docker", "run", "--name", name, "--cap-drop", "ALL",
+            command = ["docker", "run", "--name", name, "--cap-drop", "ALL",
                  *(["--network", "none", "--pull=never"] if os.getenv("BUGBOT_OFFLINE_SETUP") == "1" else []),
                  "--security-opt", "no-new-privileges", "--memory", "2g",
                  "--cpus", "2", "--pids-limit", "256", *mount,
-                 base_image, "sh", "-c", prepare_command],
-                capture_output=True, text=True, timeout=timeout)
-            if run.returncode != 0:
-                raise SandboxError(f"Prepare failed: {run.stderr[-500:]}")
+                 base_image, "sh", "-c", prepare_command]
+            deadline = time.monotonic()+timeout
+            for attempt in (1, 2):
+                rc, output = _install_attempt(command, max(1, deadline-time.monotonic()), install_log, attempt)
+                if not rc:
+                    break
+                if (attempt == 2 or install_log is None or not _NETWORK.search(output)
+                        or time.monotonic() >= deadline):
+                    raise SandboxError(f"Prepare failed: {output[-500:]}")
+                _remove_container(name)
             commit = subprocess.run(["docker", "commit", name, tag],
                                     capture_output=True, text=True, timeout=120)
             if commit.returncode != 0:

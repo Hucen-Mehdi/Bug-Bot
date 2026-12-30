@@ -116,6 +116,7 @@ class Run:
         self.image = UNPACKAGED_IMAGE
         self.tokens = self.calls = self.turns = 0
         self.info = dict(solved=False, stage="checkout", issue="", passed=0)
+        self.pre_existing = {}
         self.money = loop.DeepSeekBudget(cap, self.log, transport or self.traced_request)
 
     def traced_request(self, body, timeout):
@@ -193,6 +194,8 @@ class Run:
         raise BugBotError("No reproducible issue")
 
     def verify_candidate(self, work, code, required, label):
+        if self.pre_existing and (not code or TEST+"::test_regression" in self.pre_existing):
+            return 0, "An independent new regression test is required"
         if code:
             self.info["stage"] = "regression test"
             (work/TEST).write_bytes(code.encode())
@@ -205,31 +208,34 @@ class Run:
         self.info["stage"] = "suite"
         status, cases, output = self.test(work, "suite-"+label)
         lost = required - {k for k, v in cases.items() if v == "PASSED"}
-        if status or lost or {"ERROR", "FAILED"}.intersection(cases.values()):
+        changed = {name for name, state in self.pre_existing.items()
+                   if cases.get(name) not in (state, "PASSED")}
+        unexpected = set(python_env.failures(cases)) - self.pre_existing.keys()
+        lost.update(changed | unexpected)
+        if not python_env.consistent_exit(status, cases) or lost:
             return 0, str(sorted(lost)[:5])[:500]+"\n"+failure(output)
         return list(cases.values()).count("PASSED"), ""
 
 
-    def repair(self, repo, slug, description="", executables=None):
+    def repair(self, repo, slug, description="", executables=None, history=None):
         self.info["stage"] = "preflight"
         self.cfg = python_env.plan(repo, description)
         if executables is not None:
             self.cfg["executables"] = executables
         self.save("environment.json", json.dumps(self.cfg, indent=2))
         if self.cfg["packaged"]:
-            self.image = python_env.install(repo, self.cfg)
+            self.image = python_env.install(repo, self.cfg, history=history, log=self.folder/"install.log")
         rc, base, out = python_env.verify(repo, self.image, self.cfg, self.folder)
         tree = sources(repo)
         if not tree:
             raise BugBotError("No Python source")
         self.info["passed"] = list(base.values()).count("PASSED")
-        required = {k for k, v in base.items() if v in ("PASSED", "FAILED")}
+        self.pre_existing = python_env.failures(base)
+        self.info["baseline_failures"] = len(self.pre_existing)
+        required = {k for k, v in base.items() if v == "PASSED"}
         if not required:
             raise BugBotError("No executed tests")
-        if rc:
-            report, code, trace = slug+" failing suite", "", failure(out)
-        else:
-            report, code, trace = self.reproduce(repo, slug, tree)
+        report, code, trace = self.reproduce(repo, slug, tree)
         evidence = report+"\nRegression:\n"+code+"\nTraceback:\n"+trace
         self.fix(repo, tree, required, code, evidence, report)
 
@@ -323,7 +329,7 @@ def batch(urls, *, total_cap=None, per_repo=.20):
             break
         run = Run(folder, cap)
         print(i, url, flush=True)
-        run.info.update(cap=run.money.cap/1e9, url=url, commit="", error="")
+        run.info.update(baseline_failures="", cap=run.money.cap/1e9, url=url, commit="", error="")
         try:
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                 repo = clone_repository(url, Path(tmp)/"checkout", full=True, deadline=time.monotonic()+300)
@@ -332,7 +338,7 @@ def batch(urls, *, total_cap=None, per_repo=.20):
                 run.info["commit"] = meta["commit"]
                 clean = Path(tmp)/"clean"
                 shutil.copytree(repo, clean, ignore=_ignored_entries)
-                run.repair(clean, url.split("github.com/")[1], meta["description"], meta["executables"])
+                run.repair(clean, url.split("github.com/")[1], meta["description"], meta["executables"], history=repo)
         except Exception as e:
             detail = openmo_stream.redact(str(e).encode()).decode(errors="replace")
             run.info["error"] = type(e).__name__ + ": " + detail[:250]

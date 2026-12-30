@@ -30,3 +30,6 @@ include = ["bugbot*"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+
+[tool.setuptools.package-data]
+"bugbot.execution" = ["python-git.Dockerfile"]

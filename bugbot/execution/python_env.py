@@ -16,7 +16,7 @@ except ImportError:
 from bugbot.core.errors import BugBotError
 from bugbot.execution.sandbox import prepare_image, run_in_sandbox
 
-BASE = "python:3.12-slim"
+BASE = "bugbot-python-git:3.12"
 WORK = "/tmp/bugbot-project"
 
 
@@ -76,7 +76,7 @@ def plan(repo, description=""):
                             add_extra(extra, source)
                 for pkg in re.findall(r"\bpytest(?:-[\w-]+)?\b", line):
                     add_dep(pkg, source)
-            if command:
+            if command or "--codspeed" in line or re.search(r"\bbench(?:marks?)?/", line):
                 continue
             if re.search(r"\bmake test\s*$", line):
                 rule = re.search(r"(?m)^test:.*\n((?:\t.*\n?)+)", read("Makefile"))
@@ -125,6 +125,10 @@ def plan(repo, description=""):
                 if call.func.attr == "run" and args[:1] == ["pytest"]:
                     command, origin = " ".join(args), "noxfile.py:"+fn.name
 
+    for group in section.get("dependency_groups", "").split():
+        for dep in manifest.get("dependency-groups", {}).get(group, []):
+            if isinstance(dep, str):
+                add_dep(dep, "tox.ini -> pyproject.toml dependency-groups."+group)
     if not extras and not requirements:
         for key in ("test", "tests", "testing", "dev"):
             if key in project.get("optional-dependencies", {}):
@@ -142,10 +146,26 @@ def plan(repo, description=""):
                 if requirements:
                     break
 
+    # Read test recipes as data only. Never execute a project's task runner here.
+    for filename in ("Justfile", "justfile", "Makefile"):
+        if any(re.search(r"\bpytest\b", line) and "--all-extras" in line.split()
+               for line in read(filename).splitlines() if not line.lstrip().startswith("#")):
+            for extra in project.get("optional-dependencies", {}):
+                add_extra(extra, filename+" pytest --all-extras")
+            break
+
     if command:
         runner = "unittest" if "unittest" in command else "pytest"
         args = shlex.split(command.split(runner, 1)[1])
-        for arg in args:
+        skip_value = False
+        for index, arg in enumerate(args):
+            if skip_value:
+                skip_value = False
+                continue
+            if arg == "--cov" and index+1 < len(args) and re.fullmatch(r"[\w.-]+", args[index+1]) and not args[index+1].startswith("-"):
+                targets.append("--cov="+args[index+1])
+                skip_value = True
+                continue
             if runner == "unittest" and re.fullmatch(r"discover|-p|[\w.*]+", arg):
                 targets.append(arg)
             elif runner == "pytest" and re.fullmatch(r"[\w./-]+", arg) and not arg.startswith(("-", "/")):
@@ -165,13 +185,18 @@ def plan(repo, description=""):
     if not modules:
         modules = [p.stem for p in sorted(src.glob("*.py")) if p.stem.isidentifier()
                    and p.stem not in {"setup", "conftest", "noxfile"} and not p.stem.startswith("test")]
-    version = ""
-    if "setuptools_scm" in read("pyproject.toml"):
-        match = re.fullmatch(r"v?(\d+(?:\.\d+)+)(?:-(\d+)-g([a-f0-9]+))?", description)
-        if match:
-            version = match[1] + (f".post{match[2]}+g{match[3]}" if match[2] else "")
+    # pytest-cov may be required by a selected command or by pytest addopts.
+    option_sources = [(origin, command or "")]
+    for filename in ("pytest.ini", "setup.cfg", "tox.ini", "pyproject.toml"):
+        option_sources.append((filename, read(filename)))
+    for filename, options in option_sources:
+        if re.search(r"(?<![\w-])--cov(?:\b|=)", options):
+            add_dep("pytest-cov", filename)
+            break
     scm = manifest.get("tool", {}).get("setuptools_scm", {})
-    generated = scm.get("write_to") or scm.get("version_file") or ""
+    hatch = manifest.get("tool", {}).get("hatch", {})
+    vcs = hatch.get("build", {}).get("hooks", {}).get("vcs", {})
+    generated = scm.get("write_to") or scm.get("version_file") or vcs.get("version-file") or ""
     if (not re.fullmatch(r"[\w./-]+\.py", generated) or generated.startswith(("/", "-"))
             or ".." in Path(generated).parts or (repo/generated).exists()):
         generated = ""
@@ -187,10 +212,16 @@ def plan(repo, description=""):
                     build_env[flag] = source
     return dict(deps=deps, extras=extras, requirements=requirements, env=env, runner=runner,
                 origin=origin, selected=command, targets=targets, modules=modules, choices=choices,
-                build_env=build_env, generated=generated, scm_version=version, packaged=packaged, base=BASE)
+                build_env=build_env, generated=generated, packaged=packaged, base=BASE)
 
 
-def install(repo, cfg):
+def ensure_base():
+    if subprocess.run(["docker", "image", "inspect", BASE], capture_output=True, timeout=15).returncode:
+        recipe = Path(__file__).with_name("python-git.Dockerfile").read_bytes()
+        subprocess.run(["docker", "build", "-t", BASE, "-"], input=recipe, check=True, timeout=600)
+
+
+def install(repo, cfg, *, history=None, log=None):
     if not cfg["packaged"]:
         raise BugBotError("No installable Python project")
     project = "." + ("["+",".join(cfg["extras"])+"]" if cfg["extras"] else "")
@@ -199,12 +230,17 @@ def install(repo, cfg):
     for req in cfg["requirements"]:
         args.extend(["-r", req])
     cmd = f"set -e; cp -R /workspace {WORK}; cd {WORK}; "
-    if cfg["scm_version"]:
-        cmd += "export SETUPTOOLS_SCM_PRETEND_VERSION="+shlex.quote(cfg["scm_version"])+"; "
+    if history is not None:
+        ensure_base()
+        cmd += restore_modes(cfg)+"git read-tree HEAD; git describe --tags --always; "
+    args.extend(["--retries", "0"])
     cmd += shlex.join(["env", *[key+"=1" for key in cfg["build_env"]], *args])
     if cfg["generated"]:
         cmd += "; mkdir /opt/generated; cp --parents "+shlex.quote(cfg["generated"])+" /opt/generated/"
-    return prepare_image(BASE, cmd, "bb-python-"+uuid4().hex, repository=repo, timeout=1200)
+    if history is not None:
+        cmd += "; rm -rf -- .git"
+    return prepare_image(BASE, cmd, "bb-python-"+uuid4().hex, repository=repo, timeout=1200,
+                         history=history, install_log=log)
 
 
 
@@ -238,6 +274,9 @@ if mode == "unittest":
         def addSuccess(self, test):
             cases[test.id()] = "PASSED"
             super().addSuccess(test)
+        def addError(self, test, err):
+            cases[test.id()] = "ERROR"
+            super().addError(test, err)
         def addSkip(self, test, reason):
             cases[test.id()] = "SKIPPED"
             super().addSkip(test, reason)
@@ -246,7 +285,7 @@ if mode == "unittest":
             super().addExpectedFailure(test, err)
     suite = unittest.main(module=None, exit=False,
         testRunner=unittest.TextTestRunner(verbosity=2, resultclass=Result)).result
-    rc = 2 if suite.errors else int(not suite.wasSuccessful())
+    rc = int(not suite.wasSuccessful())
 else:
     import pytest
     class Results:
@@ -300,14 +339,25 @@ def execute(repo, image, cfg, probe=None):
     return result.return_code, cases, re.sub(r"^BB_RESULTS .+$", "", out, flags=re.M)
 
 
+def failures(cases):
+    return {k: v for k, v in cases.items() if v in {"FAILED", "ERROR"}}
+
+
+def consistent_exit(rc, cases):
+    return rc in (0, 1) and bool(rc) == bool(failures(cases))
+
+
 def gate(first, second):
     for rc, cases, out in (first, second):
         if "BB_IMPORTS_OK" not in out.splitlines():
             return "imports"
-        if not cases or not {"PASSED", "FAILED"}.intersection(cases.values()):
+        if not cases:
             return "collection"
-        if rc not in (0, 1) or "ERROR" in cases.values() or bool(rc) != ("FAILED" in cases.values()):
+        if not consistent_exit(rc, cases):
             return "execution"
+        # Require a strict majority of the executed tests, excluding skips.
+        if list(cases.values()).count("PASSED") <= len(failures(cases)):
+            return "insufficient passes"
     if first[:2] != second[:2]:
         return "repeatability"
     return "ready"
@@ -323,7 +373,8 @@ def verify(repo, image, cfg, folder):
     stage = gate(*runs)
     (folder/"gate.json").write_text(json.dumps(dict(stage=stage, codes=[r[0] for r in runs],
         counts=[len(r[1]) for r in runs], passed=list(runs[0][1].values()).count("PASSED"),
-        failed=list(runs[0][1].values()).count("FAILED"))))
+        failed=list(runs[0][1].values()).count("FAILED"),
+        pre_existing=failures(runs[0][1]))))
     if stage != "ready":
         raise BugBotError("Environment gate failed: "+stage)
     return runs[0]

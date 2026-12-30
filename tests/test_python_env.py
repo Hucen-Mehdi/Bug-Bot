@@ -61,7 +61,7 @@ def test_scm_generated_file(tmp_path):
     p.write_text('[tool.setuptools_scm]\nwrite_to="src/lib/version.py"\n')
     cfg = env.plan(tmp_path, "v1.2.3")
     assert cfg["generated"] == "src/lib/version.py"
-    assert cfg["scm_version"] == "1.2.3"
+    assert "scm_version" not in cfg
     p.write_text('[tool.setuptools_scm]\nwrite_to="../../outside.py"\n')
     assert not env.plan(tmp_path)["generated"]
 
@@ -77,9 +77,9 @@ def test_gate(rc, cases, out, expected):
     assert env.gate((0, {"a": "PASSED"}, "BB_IMPORTS_OK"), (rc, cases, out)) == expected
 
 
-def test_reproducible_red_allowed():
+def test_all_red_is_not_a_useful_baseline():
     red = (1, {"a": "FAILED"}, "BB_IMPORTS_OK")
-    assert env.gate(red, red) == "ready"
+    assert env.gate(red, red) == "insufficient passes"
 
 
 def test_git_modes_restored_only_in_copy():
