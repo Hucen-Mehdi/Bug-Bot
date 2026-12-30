@@ -1,0 +1,19 @@
+group,repo,commit,checkout,gate,agent_attempted,issue,reproduced,patch,target,suite,review,solved,human_audit,stage,stop,requests,http502,http200,tokens,seconds,billed_delta,reserved
+DEV,SethMMorton/natsort,e9a3a2a307580a1f2be8c57bba50fba45789ada0,1,ready,0,221,0,0,0,0,0,0,N/A,reproduction,BugBotError: cost_guard,1,1,0,0,123.7,0.0,0.01398672
+DEV,tox-dev/platformdirs,17cc55352f7b0392be5ef000e87e70afb51692fb,1,ready,0,799,0,0,0,0,0,0,N/A,reproduction,BugBotError: cost_guard,1,1,0,0,211.1,0.0,0.01419726
+DEV,python-attrs/cattrs,150d96fa9ed27bafd5e7be744e236e6e1efc214d,1,ready,0,761,0,0,0,0,0,0,N/A,reproduction,BugBotError: cost_guard,1,1,0,0,1175.2,0.0,0.01428834
+DEV,pallets/werkzeug,8c997aa1b7b7ebdf837be46896f26e1ac5d57ef9,1,ready,0,3285,0,0,0,0,0,0,N/A,reproduction,BugBotError: cost_guard,1,1,0,0,140.8,0.0,0.01502556
+DEV,spec-first/connexion,ce965786f74f0cc1f100aaa729b810ca16b6637b,1,ready,0,2158,0,0,0,0,0,0,N/A,reproduction,BugBotError: cost_guard,1,1,0,0,442.0,0.0,0.01418736
+DEV,borntyping/python-colorlog,868b53d31d3a0d7bfd1d96585dfba4627009073f,1,ready,0,143,0,0,0,0,0,0,N/A,reproduction,BugBotError: cost_guard,1,1,0,0,64.5,0.0,0.01375506
+Frozen,aio-libs/aiohttp,,0,checkout,0,,0,0,0,0,0,0,N/A,checkout,RepositoryError: Repository operation failed while cloning.,0,0,0,0,238.8,0.0,0.0
+Frozen,python-telegram-bot/python-telegram-bot,1496bebdd8d6af49520adda2a9f9159e8da498e0,1,imports,1,,0,0,0,0,0,0,N/A,preflight,"StreamError: HTTP b'502', curl 0, bytes 16",2,2,0,0,323.2,0.0,0.03899874
+Frozen,urllib3/urllib3,ab27bad433786d7b233cbd58d27bd9e20efd1914,1,collection,1,,0,0,0,0,0,0,N/A,preflight,"StreamError: HTTP b'502', curl 0, bytes 16",2,2,0,0,117.1,0.0,0.03899808
+Frozen,pytest-dev/pytest-mock,6d6bd9fc1ec65f06a30303d27da4ecfc551e3a78,1,ready,0,657,0,0,0,0,0,0,N/A,reproduction,"StreamError: HTTP b'502', curl 0, bytes 16",2,2,0,0,256.7,0.0,0.03896112
+Frozen,tqdm/tqdm,58cfdc637a73d96aa9b0869438727e6eb1e47585,1,collection,1,,0,0,0,0,0,0,N/A,preflight,"StreamError: HTTP b'502', curl 0, bytes 16",2,2,0,0,229.6,0.0,0.03899874
+Frozen,psf/requests,c184a0aa7339f34552864ca8adcd1b9b5191e9ea,1,ready,0,7122,0,0,0,0,0,0,N/A,reproduction,"StreamError: HTTP b'502', curl 0, bytes 16",2,2,0,0,274.9,0.0,0.04109556
+Frozen,django/asgiref,7f375898586148cb964d10fc38a1e3c78815c23c,1,ready,0,267,0,0,0,0,0,0,N/A,reproduction,"StreamError: HTTP b'502', curl 0, bytes 16",2,2,0,0,212.3,0.0,0.0422598
+Frozen,marshmallow-code/webargs,40fc5f2754983c021d99a1da667a32115ba05423,1,install,1,,0,0,0,0,0,0,N/A,preflight,"StreamError: HTTP b'502', curl 0, bytes 16",2,2,0,0,331.3,0.0,0.03899808
+Frozen,pypa/build,fae8b9aa9f44c900f98f257afb8775bacee34497,1,collection,1,,0,0,0,0,0,0,N/A,preflight,"StreamError: HTTP b'502', curl 0, bytes 16",2,2,0,0,81.3,0.0,0.03899874
+Frozen,arrow-py/arrow,2224255c4acc594d734cef0bbc83360452a67983,1,ready,0,1490,0,0,0,0,0,0,N/A,reproduction,"StreamError: HTTP b'502', curl 0, bytes 16",2,2,0,0,273.2,0.0,0.03867732
+Frozen,pytest-dev/pytest-xdist,e9e1e421f50a1fddd9b64e231278ae62404df46f,1,ready,0,1196,0,0,0,0,0,0,N/A,reproduction,BugBotError: cost_guard,11,0,11,34997,606.2,0.009249471,0.03622674
+Frozen,python-trio/trio,793f2671244b31ceec3c9159dba9545c275e493c,1,ready,0,3369,0,0,0,0,0,0,N/A,reproduction,BugBotError: incomplete,2,0,2,24073,980.3,0.01491202,0.04358574

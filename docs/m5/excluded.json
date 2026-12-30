@@ -1,0 +1,11 @@
+{
+  "tkrajina/gpxpy": "production-10.txt",
+  "more-itertools/more-itertools": "tasks\\more-itertools-replace.json",
+  "dateutil/dateutil": "benchmarks\\manifest.json",
+  "pypa/packaging": "benchmarks\\manifest.json",
+  "python-attrs/attr": "benchmarks\\manifest.json",
+  "python-attrs/attrs": "benchmarks\\manifest.json",
+  "python-markdown/markdown": "logs\\prod9\\bounded.py",
+  "pyparsing/pyparsing": "logs\\prod9\\pyparsing_pyparsing#790.txt",
+  "python-semver/python-semver": "logs\\prod9\\python-semver_python-semver#573.txt"
+}
