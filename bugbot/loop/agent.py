@@ -456,7 +456,18 @@ def run_turns(messages, log, paid, cost_cap, start, seconds_limit, *,
         failures, backoff = 0, 60
         tokens += used or int((sent + len(reply)) / 3)
         if tools is not None:
+            if time.time()-start >= seconds_limit:
+                return "time", step, tokens
             stop, output = tools.dispatch(reply)
+            if time.time()-start >= seconds_limit:
+                return "time", step, tokens
+            progress_meter = getattr(tools, "evidence", None)
+            if progress_meter is not None:
+                observed, stalled = progress_meter.finish()
+                log(dict(event="evidence", phase=tools.phase, step=step,
+                         new=observed, stale=progress_meter.stale))
+                if stalled and not stop:
+                    stop = "no_progress"
             edited = tools.edited
             log(dict(event="tool", step=step, phase=tools.phase, stop=stop, output=clip(output)))
             if stop:

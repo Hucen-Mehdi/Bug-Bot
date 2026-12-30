@@ -173,6 +173,7 @@ def prepare_image(base_image: str, prepare_command: str, tag: str, *,
                   history: Path | None = None, install_log: Path | None = None,
                   constraints: list[str] | None = None) -> str:
     """Install dependencies using a disposable copy of the parent source."""
+    deadline = time.monotonic()+timeout
     name = "bugbot-prepare-" + uuid4().hex
     with tempfile.TemporaryDirectory(prefix="bugbot-prepare-") as temp:
         mount = []
@@ -194,17 +195,22 @@ def prepare_image(base_image: str, prepare_command: str, tag: str, *,
                  "--security-opt", "no-new-privileges", "--memory", "2g",
                  "--cpus", "2", "--pids-limit", "256", *mount,
                  base_image, "sh", "-c", prepare_command]
-            deadline = time.monotonic()+timeout
             for attempt in (1, 2):
-                rc, output = _install_attempt(command, max(1, deadline-time.monotonic()), install_log, attempt)
+                left = deadline-time.monotonic()
+                if left <= 0:
+                    raise SandboxError("Dependency preparation timed out.")
+                rc, output = _install_attempt(command, left, install_log, attempt)
                 if not rc:
                     break
                 if (attempt == 2 or install_log is None or not _NETWORK.search(output)
                         or time.monotonic() >= deadline):
                     raise SandboxError(f"Prepare failed: {output[-500:]}")
                 _remove_container(name)
+            left = deadline-time.monotonic()
+            if left <= 0:
+                raise SandboxError("Dependency preparation timed out.")
             commit = subprocess.run(["docker", "commit", name, tag],
-                                    capture_output=True, text=True, timeout=120)
+                                    capture_output=True, text=True, timeout=min(left, 120))
             if commit.returncode != 0:
                 raise SandboxError(f"Prepare commit failed: {commit.stderr[-500:]}")
             return tag

@@ -268,7 +268,8 @@ def recover(run, repo, history, failure):
     money.cap = min(original, initial+LIMIT)
     try:
         with contextlib.ExitStack() as stack:
-            builder = Builder(repo, run.cfg, history, stack, time.monotonic()+600)
+            builder = Builder(repo, run.cfg, history, stack,
+                              min(time.monotonic()+600, run.budget.deadline("environment")))
             tools = Recovery(builder, run, repo)
             tools.deadline = getattr(builder, "deadline", time.monotonic()+600)
             tools.record("deterministic", "failed", str(failure)[-1500:])

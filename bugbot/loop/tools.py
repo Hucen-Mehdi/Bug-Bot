@@ -9,6 +9,7 @@ from bugbot.core.errors import BugBotError
 from bugbot.execution.sandbox import _ignored_entries, run_in_sandbox
 from bugbot.patches.edit import _is_test_path
 from .actions import command
+from .production_budget import Evidence
 from .context import clip
 
 PROBE = "test_bugbot_issue.py"
@@ -54,6 +55,10 @@ def state():
                 manifest[str(p)] = (hashlib.file_digest(f,'sha256').hexdigest(),p.stat().st_mode)
     return manifest
 before = state()
+# Reset access times in the disposable copy, preserving source modification times.
+if cfg["observe"]:
+    for name in before:
+        os.utime(name, ns=(0, P(name).stat().st_mtime_ns))
 env = dict(os.environ, PYTHONPATH=str(root)+':'+str(root/'src')+':'+cfg['prefix'],
            PYTEST_ADDOPTS='-p no:cacheprovider')
 helpers = '''
@@ -69,6 +74,8 @@ with open('/tmp/output','w+b') as out:
                         stdout=out, stderr=subprocess.STDOUT, env=env).returncode
     out.seek(max(0,out.tell()-6000))
     output = out.read(6000).decode(errors='replace')
+reads = [name for name in before if cfg["observe"] and P(name).is_file()
+         and P(name).stat().st_atime_ns > 0]
 after = state()
 changes = {}
 size = 0
@@ -83,7 +90,7 @@ for name in before.keys() | after.keys():
     changes[name] = base64.b64encode(P(name).read_bytes()).decode()
 intent = P('/tmp/intent')
 action = intent.open().read(1500) if intent.is_file() else ''
-print(json.dumps([rc,output,changes,action]))
+print(json.dumps([rc,output,changes,action,reads]))
 """
 
 
@@ -100,6 +107,7 @@ class Tools:
     def __init__(self, run, phase, repo, source, check, diff=b""):
         self.run, self.phase, self.repo, self.check = run, phase, repo, check
         self.source = source
+        self.evidence = Evidence() if phase == "reproducer" else None
         self.can_edit_source = phase == "fixer"
         self.changed = {line[6:] for line in diff.decode().splitlines() if line.startswith("+++ b/")}
         self.inspected = False
@@ -126,11 +134,18 @@ class Tools:
             cfg = getattr(self.run, "cfg", {})
             settings = {key: cfg.get(key) or "" for key in ("prefix", "generated")}
             settings["executables"] = cfg.get("executables", [])
+            settings["observe"] = self.evidence is not None
             result = run_in_sandbox(self.run.image, ["python", "-IS", "-c", DRIVER, script,
-                                    json.dumps(settings)], work, timeout=90)
+                                    json.dumps(settings)], work, timeout=self.run.budget.seconds(self.phase, 90))
         if result.return_code:
             raise ValueError("Shell timed out" if result.timed_out else result.stderr[-800:])
-        return json.loads(result.stdout)
+        rc, output, changes, intent, reads = json.loads(result.stdout)
+        if self.evidence is not None:
+            for name in reads:
+                self.evidence.observe("file", name)
+            if output.strip():
+                self.evidence.observe("result", output)
+        return rc, output, changes, intent
 
     def dispatch(self, reply):
         self.run.save(f"reply-{self.run.calls}.txt", reply)
@@ -155,11 +170,15 @@ class Tools:
                 staged[name] = base64.b64decode(encoded, validate=True)
             if self.phase == "reproducer" and staged:
                 self.probe = staged[PROBE].decode()
+                self.evidence.observe("test", self.probe)
             elif self.can_edit_source:
                 self.files.update(staged)
                 self.edited = self.files != self.source
             if action == "verify":
-                return self.check(self)
+                stop, result = self.check(self)
+                if self.evidence is not None and self.probe in self.seen and not result.startswith("Already tried"):
+                    self.evidence.observe("result", result)
+                return stop, result
             if action == "inspect":
                 if not self.changed or not self.changed.issubset(self.source):
                     raise ValueError("Missing changed source")

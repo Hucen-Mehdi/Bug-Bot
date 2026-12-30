@@ -234,10 +234,19 @@ def plan(repo, description=""):
                 build_env=build_env, generated=generated, packaged=packaged, base=BASE)
 
 
-def ensure_base():
-    if subprocess.run(["docker", "image", "inspect", BASE], capture_output=True, timeout=15).returncode:
+def remaining(deadline, maximum):
+    if deadline is None:
+        return maximum
+    seconds = int(deadline-time.monotonic())
+    if seconds <= 0:
+        raise BugBotError("Environment deadline")
+    return min(seconds, maximum)
+
+
+def ensure_base(deadline=None):
+    if subprocess.run(["docker", "image", "inspect", BASE], capture_output=True, timeout=remaining(deadline, 15)).returncode:
         recipe = Path(__file__).with_name("python-git.Dockerfile").read_bytes()
-        subprocess.run(["docker", "build", "-t", BASE, "-"], input=recipe, check=True, timeout=600)
+        subprocess.run(["docker", "build", "-t", BASE, "-"], input=recipe, check=True, timeout=remaining(deadline, 600))
 
 
 def install(repo, cfg, *, history=None, log=None):
@@ -250,7 +259,7 @@ def install(repo, cfg, *, history=None, log=None):
         args.extend(["-r", req])
     cmd = f"set -e; cp -R /workspace {WORK}; cd {WORK}; "
     if history is not None:
-        ensure_base()
+        ensure_base(cfg.get("gate_deadline"))
         cmd += restore_modes(cfg)+"git read-tree HEAD; git describe --tags --always; "
     pins = cfg.get("uv_constraints")
     if pins:
@@ -262,7 +271,8 @@ def install(repo, cfg, *, history=None, log=None):
         cmd += "; mkdir /opt/generated; cp --parents "+shlex.quote(cfg["generated"])+" /opt/generated/"
     if history is not None:
         cmd += "; rm -rf -- .git"
-    return prepare_image(BASE, cmd, "bb-python-"+uuid4().hex, repository=repo, timeout=1200,
+    return prepare_image(BASE, cmd, "bb-python-"+uuid4().hex, repository=repo,
+                         timeout=remaining(cfg.get("gate_deadline"), 1200),
                          history=history, install_log=log, constraints=pins)
 
 
@@ -361,11 +371,7 @@ def execute(repo, image, cfg, probe=None):
     # Keep imports out of the test process so coverage instruments module startup.
     run += shlex.join([*prefix, IMPORTS, json.dumps(cfg["modules"])]) + "; "
     run += shlex.join([*prefix, DRIVER, json.dumps([mode, args])])
-    timeout = 360 if probe else 720
-    if "gate_deadline" in cfg:
-        timeout = min(timeout, int(cfg["gate_deadline"]-time.monotonic()))
-        if timeout <= 0:
-            raise BugBotError("Environment deadline")
+    timeout = remaining(cfg.get("gate_deadline"), 360 if probe else 720)
     result = run_in_sandbox(image, ["sh", "-c", run], repo, timeout=timeout)
     out = result.stdout+"\n"+result.stderr
     records = re.findall(r"^BB_RESULTS (.+)$", result.stdout, re.M)

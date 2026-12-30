@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 from bugbot.loop import agent as loop
+from bugbot.loop.production_budget import RepoBudget
 from bugbot.loop.tools import Tools, RULES, ROLES
 import openmo_stream
 from bugbot.core.auto import candidate_diff
@@ -118,6 +119,8 @@ class Run:
         self.info = dict(environment="deterministic", solved=False, stage="checkout", issue="", passed=0)
         self.pre_existing = {}
         self.money = loop.DeepSeekBudget(cap, self.log, transport or self.traced_request)
+        self.budget = RepoBudget(self.start, self.money.cap, loop.MAX_STEPS)
+        self.phase = "environment"
 
     def traced_request(self, body, timeout):
         def save_trace(name, raw):
@@ -137,24 +140,34 @@ class Run:
         # Only evidence is handed across roles. No previous chat or tool history.
         messages = [dict(role="system", content=tools.prompt if tools.phase == "environment" else RULES+ROLES[tools.phase]),
                     dict(role="user", content=evidence)]
-        remaining = loop.MAX_SECONDS - (time.monotonic() - self.start)
-        if tools.phase == "environment":
-            remaining = min(remaining, tools.deadline-time.monotonic())
-        limit = min(limit, loop.MAX_STEPS-self.turns)
+        self.phase = phase = tools.phase
+        deadline = self.budget.deadline(phase)
+        if phase == "environment":
+            deadline = min(deadline, tools.deadline)
+        remaining = deadline - time.monotonic()
+        limit = min(limit, self.budget.turns(phase, self.turns))
         if limit <= 0 or remaining <= 0:
-            raise BugBotError("Run limit")
-        reason, steps, tokens = loop.run_turns(
-            messages, self.log, self.money, self.money.cap/1e9, time.time(),
-            remaining, tools=tools, limit=limit)
+            raise BugBotError("Run limit: "+phase)
+        original = self.money.cap
+        self.money.cap = min(original, self.budget.ceiling(phase))
+        try:
+            self.log(dict(event="phase_budget", phase=phase, cap_nano=self.money.cap,
+                          spent_nano=self.money.spent, seconds_left=remaining, turns_left=limit))
+            reason, steps, tokens = loop.run_turns(
+                messages, self.log, self.money, self.money.cap/1e9, time.time(),
+                remaining, tools=tools, limit=limit)
+        finally:
+            self.money.cap = original
         self.turns += steps
         self.tokens += tokens
         self.log(dict(event="handoff", phase=tools.phase, reason=reason, steps=steps))
-        if reason in {"budget", "cost_guard", "api_error", "time", "incomplete"}:
+        if reason in {"no_progress", "budget", "cost_guard", "api_error", "time", "incomplete"}:
             raise BugBotError(reason)
         return reason
 
     def test(self, repo, name, probe=False):
-        rc, states, out = python_env.execute(repo, self.image, self.cfg, TEST if probe else None)
+        rc, states, out = python_env.execute(repo, self.image, dict(self.cfg, gate_deadline=self.budget.deadline(self.phase)),
+                                              TEST if probe else None)
         self.save(name+".log", out)
         return rc, states, out
 
@@ -187,11 +200,12 @@ class Run:
             finally:
                 target.unlink()
 
+        self.budget.seconds("reproducer", 30)
         for _, number, report in issues(slug):
             self.info.update(stage="reproduction", issue=number)
             self.save(f"issue-{number}.txt", report)
             tools = Tools(self, "reproducer", repo, tree, check)
-            if self.session(tools, slug+"\n"+report, 8) == "red":
+            if self.session(tools, slug+"\n"+report, loop.MAX_STEPS) == "red":
                 return report, tools.probe, tools.decision
         raise BugBotError("No reproducible issue")
 
@@ -226,13 +240,15 @@ class Run:
             self.cfg["executables"] = executables
         self.save("environment.json", json.dumps(self.cfg, indent=2))
         try:
+            cfg = dict(self.cfg, gate_deadline=self.budget.deadline("environment"))
             if self.cfg["packaged"]:
-                self.image = python_env.install(repo, self.cfg, history=history, log=self.folder/"install.log")
-            rc, base, out = python_env.verify(repo, self.image, self.cfg, self.folder)
+                self.image = python_env.install(repo, cfg, history=history, log=self.folder/"install.log")
+            rc, base, out = python_env.verify(repo, self.image, cfg, self.folder)
         except (BugBotError, subprocess.SubprocessError) as exc:
             if self.image != UNPACKAGED_IMAGE:
                 remove_prepared_image(self.image)
                 self.image = UNPACKAGED_IMAGE
+            self.budget.seconds("environment", 600)
             rc, base, out = environment_agent.recover(self, repo, history, exc)
         tree = sources(repo)
         if not tree:
@@ -268,7 +284,7 @@ class Run:
             work = repo.parent/f"trial-{n}"
             shutil.copytree(repo, work, ignore=_ignored_entries)
             apply = subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--whitespace=nowarn", "-"], cwd=work,
-                                   input=diff, capture_output=True, timeout=15)
+                                   input=diff, capture_output=True, timeout=self.budget.seconds("fixer", 15))
             if apply.returncode or sources(work) != current:
                 error = "Patch did not apply exactly. "+apply.stderr.decode(errors="replace")[:600]
             else:
@@ -340,7 +356,7 @@ def batch(urls, *, total_cap=None, per_repo=.20):
         run.info.update(baseline_failures="", cap=run.money.cap/1e9, url=url, commit="", error="")
         try:
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-                repo = clone_repository(url, Path(tmp)/"checkout", full=True, deadline=time.monotonic()+300)
+                repo = clone_repository(url, Path(tmp)/"checkout", full=True, deadline=min(run.budget.deadline("environment"), time.monotonic()+300))
                 meta = python_env.metadata(repo)
                 run.save("checkout.json", json.dumps(meta))
                 run.info["commit"] = meta["commit"]
