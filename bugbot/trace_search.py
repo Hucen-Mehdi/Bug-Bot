@@ -21,7 +21,7 @@ query($q:String!, $after:String) {
     nodes { ... on Issue {
       title body number createdAt state assignees(first:1){totalCount}
       closedByPullRequestsReferences(first:1,includeClosedPrs:true){totalCount}
-      repository { nameWithOwner isArchived isPrivate isFork isDisabled diskUsage
+      repository { id nameWithOwner description isArchived isPrivate isFork isDisabled diskUsage
                    pushedAt primaryLanguage {name} stargazerCount }
     }}
   }
@@ -47,11 +47,51 @@ def traceback_key(body):
             return exc[1], frame[2], frame[1].replace("\\", "/")
 
 
+MERGES = """
+query($ids:[ID!]!) {
+  nodes(ids:$ids) { ... on Repository {
+    id repositoryTopics(first:30) { nodes { topic { name } } }
+    pullRequests(first:40, states:[MERGED], orderBy:{field:UPDATED_AT,direction:DESC}) {
+      nodes { number mergedAt authorAssociation author { __typename login } }
+    }
+  }}
+}
+"""
+EXERCISE = re.compile(
+    r"(?i)\b(?:demos?|tutorials?|practi[cs]e|katas?|exercises?|toy project|example repo(?:sitory)?|"
+    r"sample (?:app|project|repo)|deliberately (?:broken|buggy)|intentionally (?:broken|buggy)|"
+    r"(?:buggy|bug fixing) (?:app|repo|project|benchmark)|planted bugs|seeded bugs)\b"
+)
+
+
+def exercise(text):
+    return bool(EXERCISE.search(re.sub(r"[-_]+", " ", text)))
+
+
+def external_merges(repo, details, now):
+    if any(exercise(node["topic"]["name"]) for node in details["repositoryTopics"]["nodes"]):
+        return []
+    owner = repo["nameWithOwner"].split("/")[0].casefold()
+    matches = {}
+    for pr in details["pullRequests"]["nodes"]:
+        author = pr.get("author") or {}
+        if (author.get("__typename") != "User" or not pr.get("mergedAt")
+                or pr["authorAssociation"] not in {"CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "NONE"}
+                or author["login"].casefold() == owner or re.search(r"(?i)(?:^|[-_])bot$|\[bot\]$", author["login"])):
+            continue
+        age = (now - datetime.fromisoformat(pr["mergedAt"].replace("Z", "+00:00"))).total_seconds()
+        if 0 <= age <= 90 * 86400:
+            matches[pr["number"]] = pr
+    return list(matches.values())
+
+
 def rank(row, now):
     if not row or row["state"] != "OPEN" or row["assignees"]["totalCount"] or row["closedByPullRequestsReferences"]["totalCount"]:
         return
     repo = row["repository"]
-    if (repo["isPrivate"] or repo["isFork"] or repo["isArchived"] or repo["isDisabled"]
+    if (repo["stargazerCount"] < 100 or exercise(repo["nameWithOwner"].split("/")[-1])
+            or exercise(repo.get("description") or "")
+            or repo["isPrivate"] or repo["isFork"] or repo["isArchived"] or repo["isDisabled"]
             or (repo["primaryLanguage"] or {}).get("name") != "Python"
             or not 0 < (repo["diskUsage"] or 0) <= 25000 or not repo["pushedAt"]
             or (now - datetime.fromisoformat(repo["pushedAt"].replace("Z", "+00:00"))).days > 90):
@@ -72,18 +112,19 @@ def rank(row, now):
     return score, key
 
 
-def discover(deadline):
+def discover(deadline, *, exclude=(), limit=25):
+    excluded = {url.casefold() for url in exclude}
     best = {}
     cursor = None
     now = datetime.now(timezone.utc)
-    for _ in range(10):
+    for _ in range(34):
         if time.monotonic() >= deadline:
             break
         try:
             page = issue_gate.graphql(SEARCH, {"q": QUERY, "after": cursor})["search"]
         except Exception as exc:
             print(issue_gate.error_reason(exc), flush=True)
-            if len(best) >= 25:
+            if len(best) >= 75:
                 break
             if time.monotonic() < deadline:
                 time.sleep(2)
@@ -92,12 +133,52 @@ def discover(deadline):
             ranked = rank(row, now)
             if ranked:
                 url = "https://github.com/"+row["repository"]["nameWithOwner"]
+                if url.casefold() in excluded:
+                    continue
                 if url not in best or best[url][0] < ranked[0]:
                     best[url] = (*ranked, row)
         cursor = page["pageInfo"]["endCursor"]
         if not page["pageInfo"]["hasNextPage"] or len(best) >= 75:
             break
-    return dict(sorted(best.items(), key=lambda item: item[1][0], reverse=True)[:25])
+    selected = {}
+    ordered = sorted(best.items(), key=lambda item: item[1][0], reverse=True)
+    for i in range(0, len(ordered), 8):
+        if time.monotonic() >= deadline:
+            break
+        chunk = ordered[i:i+8]
+        ids = [item[2]["repository"]["id"] for _, item in chunk]
+        try:
+            nodes = issue_gate.graphql(MERGES, {"ids": ids})["nodes"]
+        except Exception as exc:
+            print(issue_gate.error_reason(exc), flush=True)
+            continue
+        for (url, item), details in zip(chunk, nodes):
+            repo = item[2]["repository"]
+            if not details or details["id"] != repo["id"]:
+                continue
+            proof = external_merges(repo, details, now)
+            if len(proof) >= 2:
+                repo["externalMerges"] = proof[:2]
+                selected[url] = item
+                if len(selected) >= limit:
+                    return selected
+    return selected
+
+
+def policy_doc(rel):
+    path = Path(rel.lower())
+    if path.suffix not in {"", ".md", ".mdx", ".rst", ".txt", ".adoc", ".markdown"}:
+        return False
+    if path.parent.as_posix() == ".github/pull_request_template":
+        return True
+    if len(path.parts) > 1 and path.parts[0] not in {".github", "docs", "doc", "documentation"}:
+        return False
+    if path.stem == "readme":
+        return len(path.parts) == 1 or path.parent.as_posix() == ".github"
+    return bool(re.fullmatch(
+        r"contribut(?:e|ing|ions?|ors?)|developers?|governance|pull.request.template|code.of.conduct|"
+        r"agents|claude|development|(?:generative.)?ai|llm|polic(?:y|ies)|"
+        r".*(?:polic(?:y|ies)|guidelines|contribut(?:ing|ions?))|(?:ai|llm)[._-].*", path.stem))
 
 
 def policy(repo):
@@ -107,12 +188,17 @@ def policy(repo):
         rel = path.relative_to(repo).as_posix()
         if not path.is_file() or path.is_symlink():
             continue
-        if not re.search(r"(?i)(?:^|/)(?:readme|contribut\w*|developers?|governance|pull_request_template|code_of_conduct|agents|claude|(?:generative[-_])?ai|llm|polic(?:y|ies)|development)(?:[-_.].*)?$|^\.github/(?:PULL_REQUEST_TEMPLATE|ISSUE_TEMPLATE)/", rel):
+        if not policy_doc(rel):
             continue
         if path.stat().st_size > 1_000_000:
             raise BugBotError("Policy file too large: "+rel)
         checked.append(rel)
         text = " ".join(path.read_text(encoding="utf-8", errors="replace").split())
+        if rel.lower().startswith("readme") and re.search(
+                r"(?i)\b(?:intentionally buggy|deliberately broken|practice repository|"
+                r"used to demonstrate|(?:this|a) (?:tiny )?(?:demo|tutorial|practice) (?:project|repository|app))\b",
+                text[:1500]):
+            raise BugBotError("Demonstration or practice repository")
         for hit in re.finditer(r"(?i)\b(?:ai|llms?|chatgpt|copilot|generative artificial intelligence|large language models?)\b", text):
             context = text[max(0,hit.start()-170):hit.end()+170]
             if re.search(r"(?i)\b(?:not|no|never|prohibit\w*|ban(?:ned)?|forbid\w*|disallow\w*|reject\w*|avoid|decline\w*|closed?|only|unacceptable|human.written|don.t|won.t|isn.t|aren.t|against)\b", context):

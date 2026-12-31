@@ -72,3 +72,44 @@ def test_failure_from_real_pytest(tmp_path):
     rc, states, out = python_env.execute(tmp_path, t.p.UNPACKAGED_IMAGE, python_env.plan(tmp_path), t.p.TEST)
     assert rc == 1 and states == {t.p.TEST+"::test_regression": "FAILED"}
     assert t.matches(KEY, out)
+
+
+def test_filter_rejects_training_repos_and_low_stars():
+    for name in ["shop-demo", "python_tutorial", "practice-repo", "intentionally-buggy", "deliberately broken"]:
+        assert t.exercise(name)
+    assert not t.exercise("demography")
+    now = datetime.now(timezone.utc)
+    row = dict(state="OPEN", assignees=dict(totalCount=0), closedByPullRequestsReferences=dict(totalCount=0),
+               repository=dict(stargazerCount=99))
+    assert t.rank(row, now) is None
+
+
+def test_only_recent_external_human_merges():
+    now = datetime.now(timezone.utc)
+    repo = dict(nameWithOwner="owner/project")
+    pr = dict(number=1, author=dict(login="outside", __typename="User"),
+              authorAssociation="CONTRIBUTOR", mergedAt=now.isoformat())
+    details = dict(repositoryTopics=dict(nodes=[]), pullRequests=dict(nodes=[
+        pr, pr, dict(pr, number=2, authorAssociation="FIRST_TIME_CONTRIBUTOR"),
+        dict(pr, number=3, authorAssociation="MEMBER"),
+        dict(pr, number=4, authorAssociation="COLLABORATOR"),
+        dict(pr, number=5, author=dict(login="owner", __typename="User")),
+        dict(pr, number=6, author=dict(login="service", __typename="Bot")),
+        dict(pr, number=7, mergedAt="2020-01-01T00:00:00Z")]))
+    assert [x["number"] for x in t.external_merges(repo, details, now)] == [1, 2]
+    details["repositoryTopics"]["nodes"].append({"topic":{"name":"tutorial"}})
+    assert not t.external_merges(repo, details, now)
+
+
+def test_policy_files_only(tmp_path):
+    (tmp_path/"src").mkdir()
+    (tmp_path/"src/agents.py").write_text("No AI-generated patches")
+    (tmp_path/"CONTRIBUTING.rst").write_text("Run pytest.")
+    assert t.policy(tmp_path) == ["CONTRIBUTING.rst"]
+    assert t.policy_doc("docs/ai-policy.md")
+    assert t.policy_doc(".github/PULL_REQUEST_TEMPLATE/bug.md")
+    assert not t.policy_doc("docs/agents.py")
+    assert not t.policy_doc("src/README.md")
+    (tmp_path/"AI_POLICY.md").write_text("We do not accept AI-generated code.")
+    with pytest.raises(t.BugBotError):
+        t.policy(tmp_path)
