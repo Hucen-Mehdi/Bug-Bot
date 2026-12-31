@@ -385,6 +385,8 @@ class Run:
             if self.cfg["packaged"]:
                 self.image = python_env.install(repo, cfg, history=history, log=self.folder/"install.log")
             rc, base, out = python_env.verify(repo, self.image, cfg, self.folder)
+            if getattr(self, "full_discovery", False) and python_env.failures(base):
+                raise BugBotError("Pre-existing suite failures")
         except (BugBotError, subprocess.SubprocessError) as exc:
             if self.deterministic_only:
                 raise

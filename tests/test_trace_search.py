@@ -113,3 +113,31 @@ def test_policy_files_only(tmp_path):
     (tmp_path/"AI_POLICY.md").write_text("We do not accept AI-generated code.")
     with pytest.raises(t.BugBotError):
         t.policy(tmp_path)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("baseline", ["planning", "failures"])
+def test_trace_respects_setup_mode(tmp_path, monkeypatch, enabled, baseline):
+    import time
+    source = tmp_path/"src"
+    source.mkdir()
+    (source/"README.md").write_text("Local test library.")
+    (source/"example.py").write_text("count = 2")
+    if baseline == "planning":
+        (source/"tox.ini").write_text("bad config")
+    else:
+        monkeypatch.setattr(python_env, "verify", lambda *_: (1, {"a":"PASSED","b":"FAILED"}, ""))
+    run = t.TraceRun(tmp_path, .15, (0, KEY, {"number":1, "repository":{}, "body":BODY, "title":"example"}), time.monotonic()+300)
+    run.deterministic_only = not enabled
+    monkeypatch.setattr(t.issue_gate, "blocked", lambda *_: "")
+    def recover(run, repo, history, exc):
+        from types import SimpleNamespace
+        tool = SimpleNamespace(phase="environment", prompt="prepare", deadline=time.monotonic()+120)
+        return run.session(tool, str(exc), 10)
+    def turns(messages, *args, **kwargs):
+        assert messages[0]["content"] == "prepare"
+        raise t.BugBotError("environment call reached")
+    monkeypatch.setattr(t.p.environment_agent, "recover", recover)
+    monkeypatch.setattr(t.p.loop, "run_turns", turns)
+    with pytest.raises(t.BugBotError, match="environment call reached" if enabled else "Planning failed|Pre-existing suite failures"):
+        run.repair(source, "org/repo")

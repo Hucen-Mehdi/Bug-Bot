@@ -272,7 +272,6 @@ class TraceRun(p.Run):
         self.info["stage"] = "policy"
         self.save("screen.json", json.dumps(dict(query=QUERY, issue=self.row["number"],
                   repository=self.row["repository"], expected=self.key, policies=policy(repo))))
-        self.deterministic_only = True
         return super().repair(repo, slug, *args, **kwargs)
 
     def reproduce(self, repo, slug, tree):
@@ -282,6 +281,8 @@ class TraceRun(p.Run):
         return super().reproduce(repo, slug, tree)
 
     def session(self, tools, evidence, limit):
+        if tools.phase == "environment":
+            return super().session(tools, evidence, limit)
         requirements = {
             "reproducer": "Use a meaningful assertion on the expected result. Leave the reported exception uncaught. "
                           f"The original must raise {self.key[0]} in {self.key[1]} in {self.key[2].split('/')[-1]}.",
