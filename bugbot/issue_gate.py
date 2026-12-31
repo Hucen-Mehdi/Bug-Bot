@@ -41,7 +41,11 @@ def _token():
 
 def _query(slug, number, cursor):
     owner, name = slug.split("/")
-    payload = json.dumps(dict(query=_QUERY, variables=dict(owner=owner, name=name, number=number, cursor=cursor)))
+    return graphql(_QUERY, dict(owner=owner, name=name, number=number, cursor=cursor))["repository"]
+
+
+def graphql(query, variables):
+    payload = json.dumps(dict(query=query, variables=variables))
     key = _token()
     config = 'header = "Authorization: Bearer ' + key + '"\n'
     result = subprocess.run(
@@ -53,7 +57,7 @@ def _query(slug, number, cursor):
         error = data["errors"][0]
         raise ValueError(("GraphQL " + str(error.get("type", "")) + " " +
                           str(error.get("message", "unknown error"))).replace(key, "[redacted]"))
-    return data["data"]["repository"]
+    return data["data"]
 
 
 def _possible_duplicate(title, pr):

@@ -363,6 +363,12 @@ class Run:
         self.info["issue"] = first[1]
         self.info["stage"] = "preflight"
         self.cfg = python_env.plan(repo, description)
+        if getattr(self, "full_discovery", False):
+            # Retain coverage flags, drop CI paths selecting individual tests.
+            if self.cfg["runner"] == "pytest":
+                self.cfg["targets"] = [t for t in self.cfg["targets"] if t.startswith("--cov")]
+            elif self.cfg["targets"] != ["test"]:
+                self.cfg["targets"] = ["discover"]
         if executables is not None:
             self.cfg["executables"] = executables
         self.save("environment.json", json.dumps(self.cfg, indent=2))
@@ -492,7 +498,8 @@ class Run:
             return
 
 
-def batch(urls, *, total_cap=None, per_repo=.20, stop_on_first=False, deterministic_only=False):
+def batch(urls, *, total_cap=None, per_repo=.20, stop_on_first=False, deterministic_only=False,
+          factory=None, deadline=None):
     if not 0 < per_repo <= .20 or (total_cap is not None and not 0 < total_cap <= .20*len(urls)):
         raise ValueError("Invalid production budget")
     if not urls or any(not re.fullmatch(r"https://github\.com/[\w-]+/[\w-][\w.-]*", u) for u in urls):
@@ -507,13 +514,16 @@ def batch(urls, *, total_cap=None, per_repo=.20, stop_on_first=False, determinis
                                                     billed=total, total_cap=total_cap, per_repo=per_repo, image=python_env.BASE), indent=2))
     available = min(remaining-.001, total_cap if total_cap is not None else remaining)
     for i, url in enumerate(urls, 1):
+        if deadline and time.monotonic() >= deadline:
+            print("Time limit", flush=True)
+            break
         folder = root/str(i)
         folder.mkdir()
         cap = min(per_repo, available)
         if cap <= 0:
             print("Balance exhausted", flush=True)
             break
-        run = Run(folder, cap)
+        run = factory(folder, cap, url) if factory else Run(folder, cap)
         run.deterministic_only = deterministic_only
         run.money.settle = run.settle
         print(i, url, flush=True)
@@ -537,7 +547,7 @@ def batch(urls, *, total_cap=None, per_repo=.20, stop_on_first=False, determinis
                         requests=run.calls, steps=run.turns, reserved=run.money.spent/1e9, cost="", remaining="")
         run.save("result.json", json.dumps(run.info))
         try:
-            remaining, billed = usage()
+            remaining, billed = usage() if run.calls else (remaining, total)
             cost = round(billed-total, 9)
             available = min(remaining-.001, available-max(cost, run.money.spent/1e9))
             total = billed
@@ -555,6 +565,7 @@ def batch(urls, *, total_cap=None, per_repo=.20, stop_on_first=False, determinis
         print(run.info, flush=True)
         if stop_on_first and run.info["solved"]:
             break
+    return root
 
 
 if __name__ == "__main__":

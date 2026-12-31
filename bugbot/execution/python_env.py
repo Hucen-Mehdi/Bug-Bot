@@ -322,6 +322,18 @@ if mode == "unittest":
 else:
     import pytest
     class Results:
+        failure = None
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_runtest_makereport(self, item, call):
+            if call.when == "call" and call.excinfo and item.nodeid == "test_bugbot_issue.py::test_regression":
+                exc = call.excinfo.value
+                frame = exc.__traceback__
+                if frame:
+                    while frame.tb_next:
+                        frame = frame.tb_next
+                    code = frame.tb_frame.f_code
+                    self.failure = [type(exc).__name__, code.co_name, code.co_filename]
+
         def pytest_runtest_logreport(self, report):
             key = report.nodeid
             if report.failed:
@@ -330,7 +342,10 @@ else:
                 cases.setdefault(key, "XFAIL" if hasattr(report, "wasxfail") else "SKIPPED")
             elif report.when == "call":
                 cases[key] = "XPASS" if hasattr(report, "wasxfail") else "PASSED"
-    rc = pytest.main(args, plugins=[Results()])
+    results = Results()
+    rc = pytest.main(args, plugins=[results])
+    if results.failure:
+        print("\nBB_EXCEPTION "+json.dumps(results.failure), flush=True)
 print("\nBB_RESULTS "+json.dumps(cases), flush=True)
 sys.exit(rc)
 """
