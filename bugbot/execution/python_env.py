@@ -234,6 +234,13 @@ def plan(repo, description=""):
                 build_env=build_env, generated=generated, packaged=packaged, base=BASE)
 
 
+def default_config():
+    """Starting point when the project files cannot be planned."""
+    return dict(uv_constraints=[], deps={"pytest": "runner"}, extras={}, requirements={}, env={},
+                runner="pytest", origin="default", selected=None, targets=[], modules=[], choices=[],
+                build_env={}, generated="", packaged=True, base=BASE)
+
+
 def remaining(deadline, maximum):
     if deadline is None:
         return maximum

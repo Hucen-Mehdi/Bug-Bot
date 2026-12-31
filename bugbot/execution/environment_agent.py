@@ -23,6 +23,9 @@ Send one fenced bash block per action. Inside the block use bb_python 3.12 or bb
 Use bb_verify alone inside a block for independent offline verification. Never edit existing files or tests.
 Working directory is the project. Each command starts fresh. Only /opt/env persists on success.
 pip installs there automatically. Use python -m pip install -e '.[test]' and needed plugins.
+If the gate settings are wrong (imports, test paths, test runner), send one block with
+bb_config followed by JSON: {"modules":["pkg"],"targets":["tests"],"runner":"pytest"}.
+Use every test directory of the project; never drop failing tests to pass the gate.
 Use system_packages followed by Debian names for system libraries under /opt/env.
 Only HTTPS PyPI and Debian downloads are available online. No sudo or system writes."""
 LIMIT = 40_000_000
@@ -200,6 +203,35 @@ class Builder:
 
 
 
+def gate_config(repo, text):
+    """Validate agent-proposed gate settings. The controller still runs the gate itself."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("bb_config needs one JSON object") from exc
+    if not isinstance(data, dict) or not data or set(data) - {"modules", "targets", "runner"}:
+        raise ValueError("Allowed keys: modules, targets, runner")
+    for key in ("modules", "targets"):
+        if key in data and not (isinstance(data[key], list) and all(isinstance(v, str) for v in data[key])):
+            raise ValueError(key+" must be a list of strings")
+    if "modules" in data:
+        if not data["modules"] or not all(re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", m) for m in data["modules"]):
+            raise ValueError("modules must be importable names")
+        if any(m.split(".")[0] in {"tests", "test"} for m in data["modules"]):
+            raise ValueError("modules must be project code, not tests")
+    root = Path(repo).resolve()
+    for target in data.get("targets", []):
+        if (not re.fullmatch(r"[\w./-]+", target) or target.startswith(("-", "/"))
+                or ".." in Path(target).parts):
+            raise ValueError("Not a test path inside the project: "+target)
+        path = (root/target).resolve()
+        if not path.is_relative_to(root) or not path.exists():
+            raise ValueError("Not a test path inside the project: "+target)
+    if data.get("runner", "pytest") not in ("pytest", "unittest"):
+        raise ValueError("runner must be pytest or unittest")
+    return data
+
+
 class Recovery:
     phase = "environment"
     can_edit_source = edited = False
@@ -210,6 +242,7 @@ class Recovery:
         self.recipe = []
         self.result = None
         self.count = 0
+        self.config_changed = False
 
     def record(self, action, status, detail=""):
         with (self.run.folder/"environment-journal.jsonl").open("a", encoding="utf8") as journal:
@@ -233,7 +266,18 @@ class Recovery:
                 cfg = dict(b.cfg, prefix=environment(b.version)["PYTHONPATH"])
                 cfg["gate_deadline"] = b.deadline
                 try:
-                    self.result = python_env.verify(self.repo, b.image, cfg, folder)
+                    result = python_env.verify(self.repo, b.image, cfg, folder)
+                    if self.config_changed:
+                        # A narrower invocation cannot establish a new baseline by omitting known tests.
+                        previous = [self.run.folder/"baseline.json", *self.run.folder.glob("environment-gate-*/baseline.json")]
+                        for path in previous:
+                            if path.exists() and path.parent != folder:
+                                cases = json.loads(path.read_text(encoding="utf8"))
+                                lost = {k for k, state in cases.items() if state in {"PASSED", "FAILED"}
+                                        and result[1].get(k) not in {"PASSED", "FAILED"}}
+                                if lost:
+                                    raise BugBotError("Gate settings omitted prior tests: "+str(sorted(lost)[:3]))
+                    self.result = result
                 except BugBotError as exc:
                     log = folder/"baseline.log"
                     error = str(exc)+"\n"+(log.read_text(errors="replace")[-1800:] if log.exists() else "")
@@ -245,6 +289,16 @@ class Recovery:
                     base=b.base, commands=self.recipe, python=b.version, config=cfg), indent=2))
                 self.record(action, "verified")
                 return "ready", "Verified"
+            if action.startswith("bb_config"):
+                try:
+                    settings = gate_config(self.repo, action[len("bb_config"):].strip())
+                except ValueError as exc:
+                    self.record(action, "config_rejected", str(exc))
+                    return None, str(exc)
+                b.cfg.update(settings)
+                self.config_changed = True
+                self.record(action, "config")
+                return None, "Gate settings updated. Run bb_verify."
             version = re.fullmatch(r"bb_python (3\.1[23])", action)
             if version:
                 b.select(version[1])

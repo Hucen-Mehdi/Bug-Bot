@@ -1,5 +1,6 @@
 """Autonomous Python issue repair. Run python -m bugbot.production URL [URL ...]."""
 import ast
+import configparser
 import csv
 import difflib
 from datetime import datetime, timezone
@@ -362,7 +363,12 @@ class Run:
         self.candidates = itertools.chain([first], candidates)
         self.info["issue"] = first[1]
         self.info["stage"] = "preflight"
-        self.cfg = python_env.plan(repo, description)
+        planning_error = None
+        try:
+            self.cfg = python_env.plan(repo, description)
+        except (BugBotError, ValueError, SyntaxError, KeyError, OSError, configparser.Error) as exc:
+            planning_error = BugBotError(f"Planning failed: {type(exc).__name__}: {exc}")
+            self.cfg = python_env.default_config()
         if getattr(self, "full_discovery", False):
             # Retain coverage flags, drop CI paths selecting individual tests.
             if self.cfg["runner"] == "pytest":
@@ -374,6 +380,8 @@ class Run:
         self.save("environment.json", json.dumps(self.cfg, indent=2))
         try:
             cfg = dict(self.cfg, gate_deadline=self.budget.deadline("environment"))
+            if planning_error:
+                raise planning_error
             if self.cfg["packaged"]:
                 self.image = python_env.install(repo, cfg, history=history, log=self.folder/"install.log")
             rc, base, out = python_env.verify(repo, self.image, cfg, self.folder)
