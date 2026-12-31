@@ -2,6 +2,7 @@
 import ast
 import csv
 import difflib
+from datetime import datetime, timezone
 import itertools
 import json
 import math
@@ -46,16 +47,46 @@ def fetch(url, key=None):
     return json.loads(p.stdout)
 
 
+def account():
+    return fetch("https://openmo.dev/v1/usage", os.environ["OPENMO_API_KEY"].strip())
+
+
 def usage():
-    data = fetch("https://openmo.dev/v1/usage", os.environ["OPENMO_API_KEY"].strip())
+    data = account()
     values = float(data["remaining"]), float(data["usage"]["total"]["actual_cost"])
     if not all(math.isfinite(v) and v >= 0 for v in values):
         raise ValueError("Invalid billing")
     return values
 
 
+def runnable(text):
+    # Parse only. Never execute a report while ranking it.
+    blocks = re.findall(r"(?ms)^(?:\x60{3}|~~~)(?:python|python3|py|pycon)?[ \t]*\r?\n(.*?)^(?:\x60{3}|~~~)", text)
+    lines = [line[4:] for line in text.splitlines() if line.startswith((">>> ", "... "))]
+    if lines:
+        blocks.append("\n".join(lines))
+    for snippet in blocks + [text]:
+        if len(snippet) > 4000:
+            continue
+        try:
+            nodes = list(ast.walk(ast.parse(snippet.strip())))
+        except (SyntaxError, ValueError, RecursionError):
+            continue
+        if (any(isinstance(n, (ast.Import, ast.ImportFrom)) for n in nodes)
+                and any(isinstance(n, (ast.Call, ast.Assert)) for n in nodes)):
+            return True
+    return False
+
+
 def issues(slug):
-    rows = fetch(f"https://api.github.com/repos/{slug}/issues?state=open&per_page=80")
+    url = f"https://api.github.com/repos/{slug}/issues?state=open&sort=created&direction=desc&per_page=100"
+    try:
+        key = issue_gate._token() if (os.getenv("GITHUB_READ_ONLY_TOKEN") or os.getenv("GH_TOKEN")
+                                     or os.getenv("GITHUB_TOKEN")) else None
+        rows = fetch(url, key) if key else fetch(url)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise BugBotError(issue_gate.error_reason(exc)) from None
+    now = datetime.now(timezone.utc)
     ranked = []
     for row in rows:
         if "pull_request" in row:
@@ -74,8 +105,13 @@ def issues(slug):
             (5, r"assert |>>>"), (4, r"expected|should return|instead of"), (3, "~~~|" + chr(96)*3),
             (2, r"traceback|error:|incorrect|wrong|fails|unexpected"), (2, r"\bbug\b")
         ] if re.search(pattern, text+" "+labels, re.I))
-        if score:
-            ranked.append((score + 8*example - 5*intermittent, row["number"], text))
+        runs = runnable(body[:4000])
+        bug = bool(re.search(r"\b(bug|regression|incorrect|unexpected|crash|fails|wrong)\b", title+" "+labels, re.I))
+        if score or (runs and bug):
+            created = row.get("created_at")
+            age = (now - datetime.fromisoformat(created.replace("Z", "+00:00"))).days if created else 10000
+            recent = 12 if age <= 90 else 6 if age <= 365 else 0
+            ranked.append((score + 8*example + 24*runs + 8*bug + recent - 5*intermittent, row["number"], text))
     return sorted(ranked, reverse=True)
 
 
@@ -127,8 +163,8 @@ class Run:
         self.review_checks = []
         self.slug = None
         self.deterministic_only = False
-        self.transport = transport or self.traced_request
-        self.money = loop.DeepSeekBudget(cap, self.log, self.checked_request)
+        self.money = loop.DeepSeekBudget(cap, self.log, transport or self.traced_request, metered=True)
+        self.meter = None
         self.budget = RepoBudget(self.start, self.money.cap, loop.MAX_STEPS)
         self.phase = "environment"
 
@@ -140,23 +176,42 @@ class Run:
                 continue
             yield item
 
-    def checked_request(self, body, timeout):
-        if self.slug:
-            number = self.info["issue"]
-            reason = issue_gate.blocked(self.slug, number)
-            if reason:
-                self.info["stage"] = "issue eligibility"
-                self.log(dict(event="skip_issue", issue=number, reason=reason))
-                raise BugBotError(f"Skipped #{number}: {reason}")
-        self.calls += 1
-        return self.transport(body, timeout)
+    def confirm_draft(self):
+        if not self.slug:
+            return
+        number = self.info["issue"]
+        reason = issue_gate.blocked(self.slug, number)
+        self.log(dict(event="draft_check", issue=number, reason=reason))
+        if reason:
+            self.info["stage"] = "issue eligibility"
+            raise BugBotError(f"Skipped #{number}: {reason}")
 
     def traced_request(self, body, timeout):
+        if self.money.settle and self.meter is None:
+            self.meter = account()["usage"]["total"]
+
         def save_trace(name, raw):
             (self.folder/f"request-{self.calls}-{name}").write_bytes(raw)
         return openmo_stream.send(body, timeout, trace=save_trace)
 
+    def settle(self, usage):
+        """Use only a matching account delta. A stale counter cannot imply a free reply."""
+        try:
+            current = account()["usage"]["total"]
+            previous, self.meter = self.meter, current
+            if (previous and current["requests"] == previous["requests"] + 1
+                    and current["total_tokens"] - previous["total_tokens"] == usage["total_tokens"]):
+                cost = round((current["actual_cost"] - previous["actual_cost"]) * 1e9)
+                if cost > 0:
+                    return cost
+            self.log(dict(event="meter_unmatched", reason="account counters do not match reply"))
+        except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError) as exc:
+            self.log(dict(event="meter_unmatched", reason=type(exc).__name__))
+        return None
+
     def log(self, event):
+        if event.get("event") == "request":
+            self.calls += 1
         if event.get("event") == "usage":
             self.tokens += event["usage"]["total_tokens"]
         with (self.folder/"events.jsonl").open("a", encoding="utf8") as f:
@@ -430,6 +485,7 @@ class Run:
             (self.folder/"verified.diff").write_bytes(diff)
             if code:
                 self.save(TEST, code)
+            self.confirm_draft()
             self.info.update(solved=True, stage="verified", passed=count)
             self.save("draft.md", report.splitlines()[0]+"\n\n"+reviewer.decision+
                       "\n\nVerified against "+self.info.get("commit", "local checkout")+"\n\n"+DISCLOSURE)
@@ -459,6 +515,7 @@ def batch(urls, *, total_cap=None, per_repo=.20, stop_on_first=False, determinis
             break
         run = Run(folder, cap)
         run.deterministic_only = deterministic_only
+        run.money.settle = run.settle
         print(i, url, flush=True)
         run.info.update(baseline_failures="", cap=run.money.cap/1e9, url=url, commit="", error="")
         try:

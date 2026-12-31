@@ -27,7 +27,7 @@ query($owner:String!, $name:String!, $number:Int!, $cursor:String) {
 
 
 def _token():
-    token = os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")
+    token = os.getenv("GITHUB_READ_ONLY_TOKEN") or os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")
     if not token and os.getenv("BUGBOT_USE_GIT_LOGIN") == "1":
         result = subprocess.run(
             ["git", "-c", "credential.interactive=false", "credential", "fill"],
@@ -42,14 +42,17 @@ def _token():
 def _query(slug, number, cursor):
     owner, name = slug.split("/")
     payload = json.dumps(dict(query=_QUERY, variables=dict(owner=owner, name=name, number=number, cursor=cursor)))
-    config = 'header = "Authorization: Bearer ' + _token() + '"\n'
+    key = _token()
+    config = 'header = "Authorization: Bearer ' + key + '"\n'
     result = subprocess.run(
         ["curl", "-q", "-fsS", "--compressed", "--max-time", "20", "--config", "-", "-H", "Content-Type: application/json",
          "--data", payload, "https://api.github.com/graphql"],
         input=config.encode(), capture_output=True, timeout=23, check=True)
     data = json.loads(result.stdout)
     if data.get("errors"):
-        raise ValueError("Incomplete GitHub response")
+        error = data["errors"][0]
+        raise ValueError(("GraphQL " + str(error.get("type", "")) + " " +
+                          str(error.get("message", "unknown error"))).replace(key, "[redacted]"))
     return data["data"]["repository"]
 
 
@@ -105,6 +108,19 @@ def blocked(slug, number):
             cursor = page["endCursor"]
             if not cursor:
                 break
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
-        pass
-    return "GitHub could not confirm"
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        return error_reason(exc)
+    return "GitHub could not confirm: missing cursor or page limit"
+
+
+def error_reason(exc):
+    if isinstance(exc, subprocess.CalledProcessError):
+        detail = f"exit {exc.returncode} " + (exc.stderr or b"").decode(errors="replace")
+    elif isinstance(exc, subprocess.TimeoutExpired):
+        detail = f"timeout after {exc.timeout}s"
+    else:
+        detail = str(exc)
+    for name in ("GITHUB_READ_ONLY_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        if os.getenv(name):
+            detail = detail.replace(os.getenv(name), "[redacted]")
+    return f"GitHub could not confirm: {type(exc).__name__} {detail.strip()[:300]}"

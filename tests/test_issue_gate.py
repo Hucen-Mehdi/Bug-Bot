@@ -61,20 +61,27 @@ def test_unconfirmed_cannot_reach_provider(tmp_path, monkeypatch):
     with pytest.raises(p.BugBotError, match="No confirmed"):
         run.repair(tmp_path, "org/repo")
     assert run.calls == 0
+    assert "timeout after 1s" in (tmp_path/"events.jsonl").read_text()
 
 
-def test_recheck_before_every_request(tmp_path, response, monkeypatch):
+def test_recheck_only_before_draft(tmp_path, response, monkeypatch):
     monkeypatch.setattr(p, "issues", lambda _: [(5, 40, ""), (4, 41, ""), (3, 43, ""), (1, 42, "ok")])
     calls = []
-    run = p.Run(tmp_path, .10, lambda *_: calls.append(1))
+    def fake(*_):
+        calls.append(1)
+        return dict(usage=dict(prompt_tokens=8, completion_tokens=2, total_tokens=10),
+                    choices=[dict(message=dict(content="ok"), finish_reason="stop")])
+    run = p.Run(tmp_path, .10, fake)
     run.slug = "org/repo"
     assert list(run.eligible()) == [(1, 42, "ok")]
     run.info["issue"] = 42
-    run.checked_request({}, 30)
     response["issue"]["assignees"]["totalCount"] = 1
+    run.money.request([], 30)
+    run.money.request([], 30)
     with pytest.raises(p.BugBotError, match="assigned"):
-        run.checked_request({}, 30)
-    assert len(calls) == run.calls == 1
+        run.confirm_draft()
+    assert len(calls) == run.calls == 2
+    assert not (tmp_path/"draft.md").exists()
 
 
 def test_batch_stops_for_reviewed_fix(tmp_path, monkeypatch):
@@ -94,3 +101,52 @@ def test_batch_stops_for_reviewed_fix(tmp_path, monkeypatch):
             stop_on_first=True, deterministic_only=True)
     results = list(tmp_path.glob("logs/*/*/result.json"))
     assert len(results) == 1 and json.loads(results[0].read_bytes())["cap"] == .10
+
+
+def test_read_only_priority_and_errors(monkeypatch):
+    monkeypatch.setenv("GITHUB_READ_ONLY_TOKEN", "readonly-example")
+    monkeypatch.setenv("GH_TOKEN", "different")
+    assert gate._token() == "readonly-example"
+    err = subprocess.CalledProcessError(22, "curl", stderr=b"HTTP 403 readonly-example")
+    reason = gate.error_reason(err)
+    assert "403" in reason and "readonly-example" not in reason
+
+
+def test_recent_example_first(monkeypatch):
+    now = p.datetime.now(p.timezone.utc).isoformat()
+    code = "~~~python\nimport demo\nassert demo.f() == 4\n~~~"
+    rows = [dict(number=i, title="Bug: wrong result", body=body, labels=[], created_at=when)
+            for i, body, when in [(1, code, now), (2, code, "2020-01-01T00:00:00Z"),
+                                  (3, "~~~python\nimport demo\nassert broken(\n~~~", now)]]
+    monkeypatch.setattr(p, "fetch", lambda *_: rows)
+    assert p.issues("org/lib")[0][1] == 1
+    assert p.runnable(">>> import demo\n>>> demo.f()")
+    assert not p.runnable("import demo")
+    assert not p.runnable(rows[2]["body"])
+
+
+def test_per_reply_settlement_and_no_future_hold(tmp_path, monkeypatch):
+    amounts = iter([(1, 110, .00005), (2, 220, .00010), (2, 220, .00010)])
+    def read():
+        requests, tokens, cost = next(amounts)
+        return {"usage": {"total": dict(requests=requests, total_tokens=tokens, actual_cost=cost)}}
+    monkeypatch.setattr(p, "account", read)
+    def fake(payload, timeout):
+        assert 0 < b.inflight <= b.cap - b.spent
+        assert payload["max_tokens"] > 6000
+        return dict(usage=dict(prompt_tokens=100, completion_tokens=10, total_tokens=110,
+                               prompt_tokens_details=dict(cached_tokens=90)),
+                    choices=[dict(message=dict(content="ok"), finish_reason="stop")])
+    run = p.Run(tmp_path, .2, fake)
+    run.meter = dict(requests=0, total_tokens=0, actual_cost=0)
+    b = run.money
+    b.rates = lambda _: (660, 22, 1980)
+    b.settle = run.settle
+    for expected in (50000, 100000, 100000 + 10*660 + 90*22 + 10*1980):
+        b.request([], 30)
+        assert b.spent == expected
+        assert b.inflight == b.held == 0
+    assert run.tokens == 330
+    b.spent = b.cap - 1
+    assert b.request([], 30) is None
+    assert run.calls == 3

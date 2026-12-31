@@ -53,7 +53,10 @@ class DeepSeekBudget:
     rates = staticmethod(deepseek_rates)
     send_json = staticmethod(timed_json)
 
-    def __init__(self, cap, log, transport=None):
+    def __init__(self, cap, log, transport=None, *, metered=False):
+        self.metered = metered
+        self.settle = None
+        self.inflight = 0
         self.transport = transport
         self.cap = int(min(cap, 0.20) * 1e9)
         self.spent = 0
@@ -131,7 +134,7 @@ class DeepSeekBudget:
             window = max(window, min(16000, self.truncated * 5 // 4))
         # Reserve only surplus beyond a useful reasoning turn. On actual timeout
         # the full possible charge is still debited before any recovery.
-        if not self.timeouts and ceiling is None and not recovering:
+        if not self.metered and not self.timeouts and ceiling is None and not recovering:
             surplus = available - prompt * uncached - 6000 * output - 1000000
             retry = uncached * (prompt + 512) + output * minimum + 1000000
             cap -= min(max(0, surplus), retry)
@@ -144,7 +147,8 @@ class DeepSeekBudget:
                        thinking={"type": "enabled"}, reasoning_effort="high", stream=False)
         if json_object or (messages and messages[0].get("content") == INVESTIGATE):
             payload["response_format"] = {"type": "json_object"}
-        self.log(dict(event="request", max_tokens=limit, input_bound=prompt))
+        self.inflight = prompt * uncached + limit * output
+        self.log(dict(event="request", max_tokens=limit, input_bound=prompt, inflight_nano=self.inflight))
         try:
             if self.transport:
                 data = self.transport(payload, min(240, left))
@@ -170,13 +174,21 @@ class DeepSeekBudget:
             if not isinstance(error, TimeoutError):
                 raise InvalidReply("Unreadable response") from error
             raise
+        finally:
+            self.inflight = 0
         usage = data["usage"]
         self.prompt_tokens = usage["prompt_tokens"]
-        hits = usage.get("prompt_cache_hit_tokens", 0)
-        self.spent += (self.prompt_tokens - hits) * uncached + hits * cached + usage["completion_tokens"] * output
+        details = usage.get("prompt_tokens_details") or {}
+        hits = usage.get("prompt_cache_hit_tokens", details.get("cached_tokens", 0) if isinstance(details, dict) else 0)
+        if type(hits) is not int or not 0 <= hits <= self.prompt_tokens:
+            hits = 0
+        actual = self.settle(usage) if self.settle else None
+        charge = (self.prompt_tokens - hits) * uncached + hits * cached + usage["completion_tokens"] * output
+        self.spent += actual if actual is not None else charge
         self.prefix = [m.copy() for m in messages]
         choice = data["choices"][0]
-        self.log(dict(event="usage", usage=usage, spent_nano=self.spent-self.held, finish=choice["finish_reason"]))
+        self.log(dict(event="usage", usage=usage, spent_nano=self.spent-self.held, finish=choice["finish_reason"],
+                      billed_nano=actual, cached_tokens=hits, token_cost_nano=charge))
         self.truncated = (limit if ceiling is None and choice["finish_reason"] == "length"
                           and usage["completion_tokens"] >= limit else 0)
         text = choice["message"].get("content") or ""
