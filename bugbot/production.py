@@ -243,7 +243,8 @@ class Run:
                 remaining, tools=tools, limit=limit)
         finally:
             self.money.cap = original
-        self.turns += steps
+        if phase != "environment":  # setup turns must not starve reproduction and repair
+            self.turns += steps
         self.log(dict(event="handoff", phase=tools.phase, reason=reason, steps=steps))
         if reason in {"no_progress", "budget", "cost_guard", "api_error", "time", "incomplete"}:
             raise BugBotError(reason)

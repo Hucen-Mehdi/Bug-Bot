@@ -31,7 +31,7 @@ def test_proxy_allowlist(monkeypatch):
             build_proxy.destination(f"CONNECT {host} HTTP/1.1".encode())
 
 
-@pytest.mark.parametrize("cap, spent, expected", [(.20, 10, 40000010), (.02, 100, 20000000)])
+@pytest.mark.parametrize("cap, spent, expected", [(.20, 10, 50000010), (.02, 100, 20000000)])
 def test_subcap_restored_on_failure(tmp_path, monkeypatch, cap, spent, expected):
     run = production.Run(tmp_path, cap, lambda *_: pytest.fail())
     run.cfg = {}
